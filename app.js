@@ -2132,12 +2132,18 @@ async function fetchLyrics(info) {
     }));
     if (r.ok) { const j = await r.json(); if (j.syncedLyrics || j.plainLyrics || j.instrumental) return j; }
   } catch {}
-  const r = await fetch(base + 'search?' + new URLSearchParams({ track_name: cleanTitle(info.name), artist_name: info.artist }));
-  if (!r.ok) throw new Error('Lyrics service error ' + r.status);
-  const list = (await r.json()).filter(x => x.syncedLyrics || x.plainLyrics || x.instrumental);
+  const find = async p => {
+    const r = await fetch(base + 'search?' + new URLSearchParams(p));
+    if (!r.ok) throw new Error('Lyrics service error ' + r.status);
+    return (await r.json()).filter(x => x.syncedLyrics || x.plainLyrics || x.instrumental);
+  };
+  let list = await find({ track_name: cleanTitle(info.name), artist_name: info.artist });
+  // a YouTube video played as a song: also searched by its words alone (the uploader often isn't
+  // the artist), and its length may differ from the song's (an intro, an ending)
+  if (info.video && !list.length) list = await find({ q: `${info.artist} ${cleanTitle(info.name)}`.trim() });
   const sec = info.dur / 1000;
   list.sort((a, b) => (Math.abs(a.duration - sec) - Math.abs(b.duration - sec)) || (!!b.syncedLyrics - !!a.syncedLyrics));
-  return list.find(x => Math.abs(x.duration - sec) < 8) || null;
+  return list.find(x => Math.abs(x.duration - sec) < (info.video ? 60 : 8)) || null;
 }
 async function lyricsForCurrent() {
   if (!isShown('lyr')) return;

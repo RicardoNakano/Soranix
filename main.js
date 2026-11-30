@@ -222,7 +222,7 @@ app.whenReady().then(async () => {
     win.moveTop(); win.focus();
   });
   app.on('browser-window-blur', (_e, w) => { if (w === win) playerBlurAt = Date.now(); });
-  host.on('closed', () => app.quit());
+  host.on('closed', () => quitApp());
 
   // Buttons under the taskbar preview (point at Soranix on the taskbar):
   // previous, play, pause, stop, next. They work without bringing Soranix to the front.
@@ -426,14 +426,23 @@ app.whenReady().then(async () => {
   });
   app.on('before-quit', () => { try { balancer?.kill(); } catch {} });
 
-  ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') host.minimize(); else if (cmd === 'quit') app.quit(); });
+  ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') host.minimize(); else if (cmd === 'quit') quitApp(); });
+  // Quit; if something still holds Soranix open a few seconds later, end it anyway, so it never
+  // stays in Task Manager (or keeps playing) after being closed.
+  function quitApp() { app.quit(); setTimeout(() => app.exit(0), 3000); }
 
   // ---------------------------------------------------------------- YouTube Music (test)
   // When YouTube Music is picked, a hidden window runs music.youtube.com and plays the music;
   // the player page controls it through ytm-bridge.js. It has its own session, so the Google
   // login stays separate from everything else. It is only created when YouTube Music is used.
   let ytm = null, ytmLoggingIn = false, quitting = false;
-  app.on('before-quit', () => { quitting = true; });
+  // A page can refuse to be closed ("Leave site?"): YouTube Music does while it plays, which
+  // silently cancelled quitting and left it playing in the background. So these hidden
+  // windows are destroyed outright (no asking) when Soranix quits.
+  app.on('before-quit', () => {
+    quitting = true;
+    try { for (const w of [ytm, scw]) if (w && !w.isDestroyed()) w.destroy(); } catch {}
+  });
   const YTM_URL = 'https://music.youtube.com/';
   const YTM_BRIDGE = fs.readFileSync(path.join(ROOT, 'ytm-bridge.js'), 'utf8');
   const YTM_CALLS = new Set(['hello', 'state', 'play', 'pause', 'seek', 'vol', 'next', 'prev', 'load', 'search', 'liked', 'playlists', 'playlist', 'frame', 'videoFor', 'songFor', 'account', 'find', 'album', 'artist', 'home', 'shelfMore', 'history', 'cue', 'like', 'unlike', 'addToPlaylist']);
@@ -466,6 +475,7 @@ app.whenReady().then(async () => {
       webPreferences: { session: ses, preload: path.join(ROOT, 'ytm-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
     });
     ytm.on('close', e => { if (!quitting) { e.preventDefault(); ytm.hide(); } }); // closing just hides it
+    ytm.webContents.on('will-prevent-unload', e => e.preventDefault()); // never "Leave site?"
     ytm.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' }; });
     // signed in: Google sends the window back to YouTube Music; hide it again and tell the player
     ytm.webContents.on('did-navigate', (_e, url) => {
@@ -518,6 +528,9 @@ app.whenReady().then(async () => {
   // into apps. A SoundCloud browser window only opens for SoundCloud's human check; its session
   // keeps the SoundCloud login (and the check's pass) apart from everything else.
   let scw = null;
+  // the way Chrome itself introduces itself: only the main version, the rest 0 (as Chrome has
+  // done since 2023, and Aurora's Chromium does)
+  const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
   const SC_URL = 'https://soundcloud.com/';
   const SC_WEB = 'https://soundcloud.com', SC_API = 'https://api-v2.soundcloud.com';
   // a desktop Chrome (the mobile site's page carries no list of scripts to find the client id in)
@@ -527,7 +540,7 @@ app.whenReady().then(async () => {
     if (scw && !scw.isDestroyed()) return scw;
     const ses = session.fromPartition('persist:sc');
     // a plain Chrome, which is what this is (only the app's name is left out)
-    ses.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`);
+    ses.setUserAgent(CHROME_UA);
     scw = new BrowserWindow({
       width: 1100, height: 760, show: false, title: 'Soranix - SoundCloud', icon: ICON, autoHideMenuBar: true,
       webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -540,6 +553,7 @@ app.whenReady().then(async () => {
     if (fn === 'stop') { if (scw && !scw.isDestroyed()) scw.destroy(); scw = null; return true; }
     // log out: your login (and everything else the SoundCloud session keeps) is cleared
     if (fn === 'logout') { await session.fromPartition('persist:sc').clearStorageData(); return true; }
+    if (fn === 'signin') return scSignIn();
     const w = scWindow();
     if (fn === 'show') { w.show(); w.focus(); return true; }
     if (fn === 'hide') { w.hide(); return true; }
@@ -613,7 +627,7 @@ app.whenReady().then(async () => {
     if (r.status === 403 && /captcha-delivery\.com/.test(text)) throw new Error(SC_VERIFY);
     // a stale client id is refused like a bad login: once more with a fresh id (and a fresh login)
     if ((r.status === 401 || r.status === 403) && !retry) { if (r.status === 401 && c.oauth_token) await scRefresh(); return scReq(method, pathOrUrl, body, true); }
-    if (r.status === 401) throw new Error(c.oauth_token ? 'Your SoundCloud login ran out: use Sign in with authorized token again (library).' : 'Sign in to SoundCloud to do this.');
+    if (r.status === 401) throw new Error(c.oauth_token ? 'Your SoundCloud login ran out: sign in again from the library.' : 'Sign in to SoundCloud to do this.');
     if (r.status === 403) throw new Error('SoundCloud did not allow this request. Please try again.');
     if (r.status === 404) throw new Error('SoundCloud could not find this.');
     if (!r.ok) throw new Error(`SoundCloud request failed (${r.status}). Try again later.`);
@@ -659,11 +673,15 @@ app.whenReady().then(async () => {
       let v = String(value || '').trim().replace(/^oauth_token\s*[=:]\s*/i, '').replace(/^["']|["']$/g, '');
       if (!/^[\w.\-~+/=]{20,4096}$/.test(v)) throw new Error('That doesn\'t look like the oauth_token value. Copy only its Value.');
       const exp = scTokenExp(v), ses = scSes();
+      const old = (await ses.cookies.get({ url: SC_WEB, name: 'oauth_token' }).catch(() => []))[0];
       await ses.cookies.set({ url: SC_WEB, name: 'oauth_token', value: v, domain: '.soundcloud.com', path: '/', secure: true,
         expirationDate: exp > Date.now() / 1000 ? exp : Math.floor(Date.now() / 1000) + 86400 });
       try { const me = await scGet('/me'); return { name: me.username || me.full_name || '', handle: me.permalink ? '@' + me.permalink : '' }; }
       catch (e) {
         await ses.cookies.remove(SC_WEB, 'oauth_token').catch(() => {});
+        // (the login you had before stays)
+        if (old) await ses.cookies.set({ url: SC_WEB, name: 'oauth_token', value: old.value, domain: old.domain, path: old.path || '/', secure: true,
+          ...(old.expirationDate ? { expirationDate: old.expirationDate } : {}) }).catch(() => {});
         throw new Error(/ran out|Sign in/.test(e.message) ? 'SoundCloud didn\'t accept that login (it may have run out): copy it again from your browser.' : e.message);
       }
     },
@@ -719,6 +737,51 @@ app.whenReady().then(async () => {
     return SC_FN[fn](...(Array.isArray(args) ? args : []));
   });
 
+  // ---- Sign in to SoundCloud: a SoundCloud window of its own, with a session of its own (persist:sc-login, so the
+  // earlier windows' history doesn't come along), introducing itself as the Chrome it's built on.
+  // You sign in on SoundCloud's page yourself, its checks included; as soon as SoundCloud gives
+  // the window your login, Soranix takes it over (into the SoundCloud session above) and closes it.
+  // (the bookmark sign-in of a test build registered soranix:// links: that's undone)
+  try { app.removeAsDefaultProtocolClient('soranix', process.execPath, app.isPackaged ? [] : [ROOT]); } catch {}
+  let scSignWin = null;
+  function scSignIn() {
+    if (scSignWin && !scSignWin.isDestroyed()) { scSignWin.show(); scSignWin.focus(); return true; }
+    const ses = session.fromPartition('persist:sc-login');
+    ses.setUserAgent(CHROME_UA);
+    const send = m => { if (win && !win.isDestroyed()) win.webContents.send('ytm-event', m); };
+    let busy = false;
+    // Like Aurora: the login AND its renewal key (oauth_refresh_token) are taken, so Soranix can
+    // renew the login itself when it runs out (a day), and you stay signed in.
+    const take = async value => {
+      if (busy) return; busy = true;
+      await new Promise(r => setTimeout(r, 1500));   // (the renewal key comes in the same answer)
+      try {
+        const all = await ses.cookies.get({ domain: 'soundcloud.com' }).catch(() => []);
+        const tok = all.find(c => c.name === 'oauth_token')?.value || value;
+        const account = await SC_FN.setLogin(tok);
+        for (const c of all) if (c.name === 'oauth_refresh_token' || c.name === 'datadome')
+          await scSes().cookies.set({ url: SC_WEB, name: c.name, value: c.value, domain: c.domain, path: c.path || '/', secure: true, httpOnly: !!c.httpOnly,
+            expirationDate: c.expirationDate || Math.floor(Date.now() / 1000) + 30 * 86400 }).catch(() => {});
+        send({ type: 'sc-login', account });
+        if (scSignWin && !scSignWin.isDestroyed()) scSignWin.destroy();
+      } catch (e) { busy = false; send({ type: 'sc-login', error: e.message }); }
+    };
+    const onCookie = (_e, c, _cause, removed) => {
+      if (!removed && c.name === 'oauth_token' && /(^|\.)soundcloud\.com$/.test(String(c.domain).replace(/^\./, '')) && c.value) take(c.value);
+    };
+    ses.cookies.on('changed', onCookie);
+    scSignWin = new BrowserWindow({
+      width: 1000, height: 780, title: 'Soranix - Sign in to SoundCloud', icon: ICON, autoHideMenuBar: true,
+      webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true },
+    });
+    scSignWin.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' }; });
+    scSignWin.on('closed', () => { ses.cookies.removeListener('changed', onCookie); scSignWin = null; });
+    // signed in here already (an earlier time): that login is taken right away
+    ses.cookies.get({ url: SC_WEB, name: 'oauth_token' }).then(c => { if (c[0]?.value) take(c[0].value); }).catch(() => {});
+    scSignWin.loadURL('https://soundcloud.com/signin');
+    return true;
+  }
+  app.on('before-quit', () => { try { if (scSignWin && !scSignWin.isDestroyed()) scSignWin.destroy(); } catch {} });
   // ---------------------------------------------------------------- Discord activity
   // "Listening to YouTube Music / SoundCloud / Spotify" on your Discord profile: Soranix talks to
   // the Discord app on this PC the way games do (its local connection, nothing over the internet

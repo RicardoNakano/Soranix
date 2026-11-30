@@ -83,7 +83,7 @@ const SC_LOCAL = {
   async cue(id) { try { SCP.cued = { id: String(id), at: Date.now(), s: await scApi('stream', String(id)) }; } catch {} return true; },
 };
 // the SoundCloud window: only for signing in and the human check
-const SC_WINDOW = new Set(['verify', 'logout', 'show', 'hide', 'stop']);
+const SC_WINDOW = new Set(['signin', 'verify', 'logout', 'show', 'hide', 'stop']);
 const scRoute = (fn, args) => (fn in SC_LOCAL ? Promise.resolve().then(() => SC_LOCAL[fn](...args))
   : SC_WINDOW.has(fn) ? window.desktop.sc(fn, args) : window.desktop.scapi(fn, args));
 const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : window.desktop.ytm(fn, args))
@@ -454,12 +454,32 @@ async function ytLyrics(t, info) {
   if (YT.svc !== 'ytm') return fetchLyrics(info);   // (SoundCloud: LRCLIB, as in Spotify mode)
   // a video row: its audio track's lyrics (that's what plays, and it has the clean title)
   const row = S.now.find(x => x.id === t.id) || t;
-  const a = isVideoRow(row) ? await ytAudioId(row) : null;
-  return ytCached('lyr:' + (a ? a.videoId : t.id), YT_KEEP.lookup, async () => {
+  const video = isVideoRow(row);
+  const a = video ? await ytAudioId(row) : null;
+  return ytCached('lyr2:' + (a ? a.videoId : t.id), YT_KEEP.lookup, async () => {
     const lm = await window.desktop.limusicLyrics?.(a ? a.videoId : t.id).catch(() => null);
     if (lm?.lines?.some(l => l.text.trim())) return { limusic: lm.lines, via: lm.origin };
-    return fetchLyrics(a ? { ...info, name: a.title, artist: a.artists[0] || info.artist, album: a.album || '', dur: a.dur || info.dur } : info);
+    if (a) return fetchLyrics({ ...info, name: a.title, artist: a.artists[0] || info.artist, album: a.album || '', dur: a.dur || info.dur });
+    // a video with no song version on YouTube Music: looked up by the song in its title
+    return video ? fetchLyrics({ ...videoSong(info.name, info.artist), album: '', dur: info.dur, video: true }) : fetchLyrics(info);
   });
+}
+// "Artist - Song (Official Video) [4K] | Album" by "ArtistVEVO" -> { name: "Song", artist: "Artist" }
+function videoSong(title, channel) {
+  const TAG = /\s*[\(\[【]([^\)\]】]*\b(official|music video|lyric|lyrics|letra|audio|video|visuali[sz]er|hd|hq|4k|1080p|mv|m\/v|explicit|clean|color coded)\b[^\)\]】]*)[\)\]】]/gi;
+  // Artist「Song」 / Artist『Song』
+  const jp = /^(.+?)\s*[「『](.+?)[」』]/.exec(String(title));
+  if (jp) return { name: jp[2].trim(), artist: jp[1].trim() };
+  let t = String(title).split(/\s+[|•\/\/]\s+/)[0].replace(TAG, '')
+    .replace(/\s*-?\s*(official (music |lyric )?video|lyric video|lyrics?|official audio|audio)\s*$/i, '')
+    .replace(/["“”「」]/g, '').replace(/\s+/g, ' ').trim();
+  let artist = String(channel || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').replace(/\s*(official|music|tv|channel)$/i, '')
+    .split(/\s+\/\s+/).pop().replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+  const m = /^(.+?)\s[-–—~]\s(.+)$/.exec(t);
+  if (m) { artist = m[1].trim(); t = m[2].trim(); }
+  t = t.replace(/\s*[\(\[](feat|ft|featuring|with)\.?\s[^\)\]]*[\)\]]|\s+(feat|ft|featuring)\.?\s.*$/gi, '').trim();
+  artist = artist.split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?|\bvs\.?)\s*/i)[0].trim();
+  return { name: t || String(title), artist };
 }
 
 /* ---------- Video (Now Playing) ----------
@@ -577,7 +597,7 @@ function ytRenderTree() {
     ...(YT.signedIn ? [['ytliked', W().liked], ['grp', 'Playlists' + (YT.playlists.length ? ` (${YT.playlists.length})` : '')],
       ...YT.playlists.map(p => ['ytpl:' + p.id, p.name, 1])]
       // (SoundCloud: its own sign-in refuses Soranix's built-in browser, so a token from your browser)
-      : YT.svc === 'sc' ? [['scpaste', 'Sign in with authorized token']] : [['ytlogin', 'Sign in to ' + W().name]]),
+      : YT.svc === 'sc' ? [['scsignin', 'Sign in to SoundCloud'], ['scpaste', 'Sign in with authorized token']] : [['ytlogin', 'Sign in to ' + W().name]]),
     // (the YouTube Music window itself stays hidden; it only shows for signing in, when you're signed out)
     ...(YT.signedIn ? [['grp', 'Account'], ['ytlogout', 'Log out' + (YT.account ? ' ' + YT.account : '')]] : []),
   ];
@@ -606,6 +626,15 @@ async function ytList(base, load, { localTabs = false, push = true } = {}) {
   view.loading = false;
   if (L.view === view) renderView();
 }
+async function scLoggedIn(a) {
+  YT.signedIn = true; YT.blocked = false;
+  await DB.del('sc:account');
+  if (a?.handle || a?.name) YT.account = a.handle || a.name;
+  libStatus('Connected to SoundCloud' + (YT.account ? ' as ' + YT.account : '') + '.');
+  showMsg('SOUNDCLOUD CONNECTED' + (YT.account ? ' AS ' + YT.account.toUpperCase() : ''), 3000);
+  ytAccount(); ytLoadPlaylists(); ytRenderTree();
+}
+function scLoginFailed(msg) { libStatus(msg); showMsg('SOUNDCLOUD: ' + String(msg).toUpperCase(), 4000); }
 async function ytOpenNode(id) {
   L.node = id; ytRenderTree();
   if (id === 'ythome') return ytHome();
@@ -614,6 +643,11 @@ async function ytOpenNode(id) {
   if (id.startsWith('ytpl:')) {
     const p = YT.playlists.find(x => 'ytpl:' + x.id === id);
     return ytList({ node: id, title: p?.name || 'Playlist', sub: p?.sub || W().name, img: p?.img }, () => ytCached('pl:' + id.slice(5), YT_KEEP.list, () => ytCall('playlist', id.slice(5))), { localTabs: true });
+  }
+  if (id === 'scsignin') {
+    libStatus('Sign in on SoundCloud\'s page in the window that opened. It closes by itself once you\'re in.');
+    ytCall('signin').catch(e => libStatus(e.message));
+    return;
   }
   if (id === 'scpaste') {
     const r = await winDialog({ title: 'SOUNDCLOUD LOGIN', wide: true, ok: 'Connect',
@@ -624,15 +658,8 @@ async function ytOpenNode(id) {
       fields: [{ label: 'oauth_token value', type: 'password', placeholder: 'paste here', required: true }] });
     if (!r?.[0]) return;
     libStatus('Checking the login with SoundCloud...');
-    try {
-      const a = await scApi('setLogin', r[0]);
-      YT.signedIn = true; YT.blocked = false;
-      await DB.del('sc:account');
-      if (a?.handle || a?.name) YT.account = a.handle || a.name;
-      libStatus('Connected to SoundCloud' + (YT.account ? ' as ' + YT.account : '') + '.');
-      showMsg('SOUNDCLOUD CONNECTED' + (YT.account ? ' AS ' + YT.account.toUpperCase() : ''), 3000);
-      ytAccount(); ytLoadPlaylists(); ytRenderTree();
-    } catch (e) { libStatus(e.message); showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4000); }
+    try { await scLoggedIn(await scApi('setLogin', r[0])); }
+    catch (e) { scLoginFailed(e.message); }
     return;
   }
   if (id === 'scverify') {
@@ -812,6 +839,11 @@ async function ytStart(svc = 'ytm') {
   ytLoadPlaylists();
   setInterval(ytWatch, 500);
   window.desktop.onYtm?.(async m => {
+    // the SoundCloud sign-in window brought a login (checked with SoundCloud in main.js)
+    if (m?.type === 'sc-login') {
+      if (YT.svc !== 'sc') return;
+      return m.error ? scLoginFailed(m.error) : scLoggedIn(m.account);
+    }
     if (m !== 'login-done') return;
     const h = await ytCall('hello').catch(() => null);
     YT.signedIn = !!h?.signedIn; libStatus(YT.signedIn ? 'Signed in to YouTube Music.' : 'Not signed in yet.');
