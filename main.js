@@ -5,9 +5,9 @@
 // through to the desktop and other apps, so the player windows float freely like a
 // classic desktop player. The page is served from http://127.0.0.1:8888/ (the Redirect
 // URI registered with Spotify) by a tiny built-in server, so no Python is needed.
-const { app, BrowserWindow, components, screen, ipcMain, shell, Menu, session, desktopCapturer } = require('electron');
+const { app, BrowserWindow, components, screen, ipcMain, shell, Menu, session, desktopCapturer, webFrameMain, Notification, Tray } = require('electron');
 const http = require('http');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -209,7 +209,38 @@ let host = null;  // small player-sized window: the one the taskbar and Alt-Tab 
 if (IS_WIN) app.setAppUserModelId('Soranix');
 if (!app.requestSingleInstanceLock()) app.quit();
 // (started again while this copy is closing: its windows may be gone already, so they're checked first)
-app.on('second-instance', () => { if (host && !host.isDestroyed()) { if (host.isMinimized()) host.restore(); host.show(); } if (win && !win.isDestroyed()) win.focus(); });
+// a music link Soranix was started with (spotify: links, when Settings > Links sends them here)
+const linkArg = argv => (argv || []).find(a => /^spotify:/i.test(a) || /^https?:\/\/(open\.spotify\.com|music\.youtube\.com|(www\.)?soundcloud\.com)\//i.test(a)) || '';
+let startLink = linkArg(process.argv);
+// Settings > Minimize to tray / Open when Windows starts (kept here: needed before the page loads)
+const TRAY_FILE = () => path.join(app.getPath('userData'), 'tray.json');
+let TRAY = { tray: false, startup: false };
+try { TRAY = { ...TRAY, ...JSON.parse(fs.readFileSync(TRAY_FILE(), 'utf8')) }; } catch {}
+const FROM_LOGIN = process.argv.includes('--tray');   // started by Windows at sign-in
+let tray = null, shownAt = 0;
+// bring Soranix back from the tray (or the taskbar)
+function showPlayer() {
+  shownAt = Date.now();   // (the focus moves that follow aren't a "click to minimize")
+  if (host && !host.isDestroyed()) { host.show(); if (host.isMinimized()) host.restore(); host.setSkipTaskbar(false); }
+  if (win && !win.isDestroyed()) { win.show(); win.moveTop(); win.focus(); }
+}
+// Soranix's minimize (its button, or clicking it on the taskbar): to the tray when that's on
+function minimizePlayer() { if (TRAY.tray && tray) hideToTray(); else if (host && !host.isDestroyed()) host.minimize(); }
+function hideToTray() {
+  if (win && !win.isDestroyed()) win.hide();
+  if (host && !host.isDestroyed()) { host.setSkipTaskbar(true); host.hide(); }
+}
+// a "Play in Soranix?" notification clicked later in the notification center: Windows starts
+// Soranix again (with nothing to say which link), so the link of the last notification plays
+let noteLink = null;
+app.on('second-instance', (_e, argv) => {
+  showPlayer();
+  if (!win || win.isDestroyed()) return;
+  let l = linkArg(argv);
+  if (!l && noteLink && Date.now() - noteLink.at < 30 * 60000) l = noteLink.text;
+  noteLink = null;
+  if (l) win.webContents.send('link-event', { type: 'open', text: l });
+});
 app.on('window-all-closed', () => app.quit());
 // macOS: clicking the Dock icon brings the player back
 app.on('activate', () => { if (host && host.isMinimized()) host.restore(); if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
@@ -296,7 +327,7 @@ app.whenReady().then(async () => {
   let playerBlurAt = 0;
   host.on('focus', () => {
     if (!win || win.isDestroyed()) return;
-    if (IS_WIN && Date.now() - playerBlurAt < 400) { playerBlurAt = 0; host.minimize(); return; }
+    if (IS_WIN && Date.now() - playerBlurAt < 400 && Date.now() - shownAt > 1000) { playerBlurAt = 0; minimizePlayer(); return; }
     win.moveTop(); win.focus();
   });
   app.on('browser-window-blur', (_e, w) => { if (w === win) playerBlurAt = Date.now(); });
@@ -367,7 +398,12 @@ app.whenReady().then(async () => {
     host.on('minimize', () => { if (win && !win.isDestroyed()) win.hide(); });
     host.on('restore', () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
   }
-  win.once('ready-to-show', () => { host.show(); win.show(); setThumbar(); });
+  win.once('ready-to-show', () => {
+    if (FROM_LOGIN && TRAY.tray) { trayMake(); return; }   // (started with Windows: waits in the tray)
+    host.show(); win.show(); setThumbar();
+  });
+  // Minimize to tray: minimizing hides Soranix from the taskbar; its tray icon brings it back
+  if (!IS_MAC) host.on('minimize', () => { if (TRAY.tray && tray) setTimeout(hideToTray, 120); });   // (Windows ignores a hide mid-minimize)
   // Windows forgets the buttons when the taskbar restarts or the window is restored: set them again
   host.on('show', setThumbar); host.on('restore', setThumbar);
 
@@ -402,6 +438,28 @@ app.whenReady().then(async () => {
   // letting clicks through, nothing visible must mean (almost) nothing covered instead
   ipcMain.on('layer-shape', (_e, rects) => setShape(IS_LINUX && !(rects && rects.length) ? [{ x: 0, y: 0, width: 1, height: 1 }] : rects));
   win.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !String(d.url).startsWith(ORIGIN)) setShape([]); });
+
+  // Equalizer: eq-frame.js runs where each service's sound is, put there when the page loads and
+  // told the settings when they change:
+  //   Spotify: the Web Playback SDK's frame (sdk.scdn.co) inside the player page;
+  //   YouTube Music: the hidden YouTube Music window (music.youtube.com);
+  //   SoundCloud: the player page itself (Soranix plays SoundCloud's streams there).
+  // The player page can't reach the other sites' frames and windows itself, so it goes through here.
+  const EQ_CODE = fs.readFileSync(path.join(ROOT, 'eq-frame.js'), 'utf8');
+  const EQ_WHERE = /^(https:\/\/sdk\.scdn\.co\/|https:\/\/music\.youtube\.com\/|http:\/\/127\.0\.0\.1:8888\/)/;
+  let eqWant = null;
+  const eqInto = frame => {
+    if (!frame || !EQ_WHERE.test(frame.url)) return;
+    frame.executeJavaScript(EQ_CODE + (eqWant ? `;window.__sxEq.set(${JSON.stringify(eqWant)})` : '')).catch(() => {});
+  };
+  const eqFrames = () => [win, ytm].filter(w => w && !w.isDestroyed()).flatMap(w => w.webContents.mainFrame.framesInSubtree);
+  const eqWatch = wc => wc.on('did-frame-finish-load', (_e, _isMain, pid, rid) => { try { eqInto(webFrameMain.fromId(pid, rid)); } catch {} });
+  eqWatch(win.webContents);
+  ipcMain.handle('eq', (_e, s) => {
+    eqWant = { on: !!s?.on, pre: Math.max(-12, Math.min(12, +s?.pre || 0)), bands: Array.from({ length: 10 }, (_, i) => Math.max(-12, Math.min(12, +s?.bands?.[i] || 0))) };
+    for (const f of eqFrames()) eqInto(f);
+    return true;
+  });
 
   // Spotify login pop-up: a small window just for Spotify's sign-in page. When Spotify sends
   // you back to Soranix's address, the pop-up closes and the player picks up the login.
@@ -504,7 +562,43 @@ app.whenReady().then(async () => {
   });
   app.on('before-quit', () => { try { balancer?.kill(); } catch {} });
 
-  ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') host.minimize(); else if (cmd === 'quit') quitApp(); });
+  // ---- the tray icon (Settings > Minimize to tray): click = show / hide; right-click = a small menu
+  function trayMake() {
+    if (tray || IS_MAC) return;
+    tray = new Tray(ICON);
+    tray.setToolTip('Soranix');
+    const cmd = c => () => { if (win && !win.isDestroyed()) win.webContents.send('thumb-cmd', c); };
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Show Soranix', click: showPlayer },
+      { type: 'separator' },
+      { label: 'Play / Pause', click: cmd('toggle') },
+      { label: 'Next', click: cmd('next') },
+      { label: 'Previous', click: cmd('prev') },
+      { type: 'separator' },
+      { label: 'Quit Soranix', click: () => quitApp() },
+    ]));
+    tray.on('click', () => { if (host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) hideToTray(); else showPlayer(); });
+  }
+  const trayDrop = () => { try { tray?.destroy(); } catch {} tray = null; };
+  if (TRAY.tray) trayMake();
+  // Open when Windows starts: Windows' own list of apps to start at sign-in (Task Manager >
+  // Startup apps shows it too); started that way Soranix waits in the tray if that's on
+  const loginArgs = () => (app.isPackaged ? ['--tray'] : [ROOT, '--tray']);
+  ipcMain.handle('tray', (_e, change) => {
+    if (change && typeof change === 'object') {
+      if ('tray' in change) { TRAY.tray = !!change.tray; if (TRAY.tray) trayMake(); else { trayDrop(); showPlayer(); } }
+      if ('startup' in change) {
+        TRAY.startup = !!change.startup;
+        app.setLoginItemSettings({ openAtLogin: TRAY.startup, path: process.execPath, args: loginArgs() });
+      }
+      try { fs.writeFileSync(TRAY_FILE(), JSON.stringify(TRAY)); } catch {}
+    }
+    const li = app.getLoginItemSettings({ path: process.execPath, args: loginArgs() });
+    return { tray: TRAY.tray, startup: !!li.openAtLogin, dev: !app.isPackaged };
+  });
+  app.on('before-quit', trayDrop);
+
+  ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') minimizePlayer(); else if (cmd === 'quit') quitApp(); });
   // Quit; if something still holds Soranix open a few seconds later, end it anyway, so it never
   // stays in Task Manager (or keeps playing) after being closed.
   function quitApp() { app.quit(); setTimeout(() => app.exit(0), 3000); }
@@ -523,7 +617,7 @@ app.whenReady().then(async () => {
   });
   const YTM_URL = 'https://music.youtube.com/';
   const YTM_BRIDGE = fs.readFileSync(path.join(ROOT, 'ytm-bridge.js'), 'utf8');
-  const YTM_CALLS = new Set(['hello', 'state', 'play', 'pause', 'seek', 'vol', 'next', 'prev', 'load', 'search', 'liked', 'playlists', 'playlist', 'frame', 'videoFor', 'songFor', 'account', 'find', 'album', 'artist', 'home', 'shelfMore', 'history', 'cue', 'like', 'unlike', 'addToPlaylist']);
+  const YTM_CALLS = new Set(['hello', 'state', 'play', 'pause', 'seek', 'vol', 'next', 'prev', 'load', 'search', 'liked', 'playlists', 'playlist', 'frame', 'videoFor', 'songFor', 'account', 'find', 'album', 'artist', 'home', 'shelfMore', 'history', 'cue', 'like', 'unlike', 'addToPlaylist', 'song', 'page']);
   function ytmWindow() {
     if (ytm && !ytm.isDestroyed()) return ytm;
     const ses = session.fromPartition('persist:ytm');
@@ -559,6 +653,7 @@ app.whenReady().then(async () => {
     ytm.webContents.on('did-navigate', (_e, url) => {
       if (ytmLoggingIn && url.startsWith(YTM_URL)) { ytmLoggingIn = false; ytm.hide(); if (win && !win.isDestroyed()) win.webContents.send('ytm-event', 'login-done'); }
     });
+    eqWatch(ytm.webContents); // the equalizer goes in with every page it loads
     ytm.loadURL(YTM_URL);
     return ytm;
   }
@@ -619,6 +714,74 @@ app.whenReady().then(async () => {
     return w.webContents.executeJavaScript(`window.__sx.${fn}(...${JSON.stringify(Array.isArray(args) ? args : [])})`);
   });
 
+  // ---------------------------------------------------------------- Spotify web session
+  // Like spotifast's librespot session: a hidden Spotify web player (open.spotify.com) whose own
+  // internal requests (Pathfinder queries) read playlists, artists, albums and search without
+  // counting against the Web API's per-app limits. It shares the Spotify sign-in Soranix already
+  // has (the login pop-up's cookies); if there is none, "show" opens it to sign in once. Muted:
+  // it never plays. Its access stays inside that page (spw-preload.js).
+  let spw = null, spwIdle = null, spwFresh = false;
+  const SPW_URL = 'https://open.spotify.com/';
+  // Memory: the web player is a big page. It only answers questions, so while hidden it gets no
+  // pictures, fonts or video (and no DRM, see spw-preload.js), and after 5 minutes without a
+  // question it's closed; the next question opens it again (a few seconds, no Web API requests).
+  const SPW_IDLE = +process.env.SORANIX_SPW_IDLE || 5 * 60000;
+  const spwRest = () => { clearTimeout(spwIdle); spwIdle = setTimeout(() => { if (spw && !spw.isDestroyed() && !spw.isVisible()) { spw.destroy(); spw = null; } }, SPW_IDLE); };
+  function spwWindow() {
+    if (spw && !spw.isDestroyed()) return spw;
+    spw = new BrowserWindow({
+      width: 1100, height: 760, show: false, title: 'Soranix - Spotify (sign in)', icon: ICON, autoHideMenuBar: true, paintWhenInitiallyHidden: false,
+      webPreferences: { preload: path.join(ROOT, 'spw-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, spellcheck: false },
+    });
+    spwFresh = true;
+    const wcId = spw.webContents.id;
+    spw.webContents.session.webRequest.onBeforeRequest({ urls: ['https://*/*'] }, (d, cb) => {
+      // (its service worker, a background script for offline use, would run as a process of its own)
+      if (/^https:\/\/open\.spotify\.com\/service-worker\.js/.test(d.url)) return cb({ cancel: true });
+      const mine = d.webContentsId === wcId && spw && !spw.isDestroyed() && !spw.isVisible();
+      cb({ cancel: mine && ['image', 'font', 'media'].includes(d.resourceType) });
+    });
+    spw.webContents.session.clearStorageData({ origin: 'https://open.spotify.com', storages: ['serviceworkers'] }).catch(() => {});
+    spw.webContents.setAudioMuted(true);
+    // a plain desktop Chrome: Spotify gives anything else its smaller mobile player
+    spw.webContents.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`);
+    spw.on('close', e => { if (!quitting) { e.preventDefault(); spw.hide(); } });
+    spw.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' }; });
+    spw.loadURL(SPW_URL);
+    return spw;
+  }
+  app.on('before-quit', () => { try { if (spw && !spw.isDestroyed()) spw.destroy(); } catch {} });
+  ipcMain.handle('spw', async (_e, fn, args) => {
+    if (fn === 'stop') { if (spw && !spw.isDestroyed()) spw.destroy(); spw = null; return true; }
+    const w = spwWindow();
+    spwRest();
+    if (fn === 'show') { w.show(); w.focus(); return true; }
+    if (fn === 'hide') { w.hide(); return true; }
+    if (w.webContents.isLoading()) await new Promise(res => { const t = setTimeout(res, 20000); w.webContents.once('did-finish-load', () => { clearTimeout(t); res(); }); });
+    if (fn === 'status') {
+      // the page picks up its access with its own first requests, a few seconds after loading
+      const ask = () => w.webContents.executeJavaScript('window.__sxw ? __sxw.status() : null');
+      let st = await ask();
+      for (let i = 0; i < 16 && !st?.signedIn && !w.isDestroyed(); i++) { await new Promise(r => setTimeout(r, 500)); st = await ask(); }
+      return st;
+    }
+    if (fn === 'reload') { w.webContents.reload(); return true; }
+    if (fn === 'query') {
+      const [name, vars] = Array.isArray(args) ? args : [];
+      // opened again after resting: wait (up to 8 s) until the page has its access again
+      if (spwFresh) {
+        for (let i = 0; i < 16 && !w.isDestroyed(); i++) {
+          if ((await w.webContents.executeJavaScript('window.__sxw ? __sxw.status() : null').catch(() => null))?.signedIn) break;
+          await new Promise(r => setTimeout(r, 500));
+        }
+      }
+      spwFresh = false;
+      if (!/^[A-Za-z0-9]{1,60}$/.test(String(name))) throw new Error('bad query name');
+      return w.webContents.executeJavaScript(`__sxw.query(${JSON.stringify(String(name))}, ${JSON.stringify(vars || {})})`);
+    }
+    throw new Error('unknown Spotify web call');
+  });
+
   // ---------------------------------------------------------------- SoundCloud (test)
   // Like Aurora: Soranix asks SoundCloud's web API itself (api-v2.soundcloud.com, the API the
   // site's own player uses), with the site's public client id, and plays SoundCloud's own stream
@@ -635,17 +798,70 @@ app.whenReady().then(async () => {
   // a desktop Chrome (the mobile site's page carries no list of scripts to find the client id in)
   const SC_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
   const SC_VERIFY = 'SoundCloud wants to check that you are human: open Verify SoundCloud in the library and pass its check.';
+  // sign-in pop-ups of the SoundCloud browser: same session (so the sign-in reaches the page),
+  // a small window over it, closed by the provider when it's done
+  const SC_SIGN_HOSTS = /(^|\.)(soundcloud\.com|google\.com|gstatic\.com|youtube\.com|apple\.com|icloud\.com|facebook\.com|fbcdn\.net|recaptcha\.net)$/;
+  function scPopups(wc, ses) {
+    wc.setWindowOpenHandler(({ url }) => {
+      let ok = url === 'about:blank' || url === '';
+      try { const u = new URL(url); if (u.protocol === 'https:' && SC_SIGN_HOSTS.test(u.hostname)) ok = true; } catch {}
+      if (!ok) { openLink(url); return { action: 'deny' }; }
+      const parent = BrowserWindow.fromWebContents(wc);
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        width: 520, height: 720, icon: ICON, autoHideMenuBar: true, title: 'Soranix - Sign in', parent: parent || undefined,
+        webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true } } };
+    });
+    // the pop-up's own pop-ups follow the same rule
+    wc.on('did-create-window', child => { try { scPopups(child.webContents, ses); } catch {} });
+  }
+  // The SoundCloud browser gives ONE identity on every request, as Aurora's Chromium does: the
+  // plain Chrome form of the Chromium it is. Electron leaves its own name ("soranix/... Electron")
+  // on requests the window's setting doesn't reach (SoundCloud's service worker, some frames'
+  // files), so one visitor showed two browsers at once, which SoundCloud's bot protection blocks.
+  // SoundCloud's service worker isn't installed either (as in the YouTube Music window).
+  // SORANIX_SCLOG=1: every request is also written to sc-requests.log in the app's data folder:
+  // address without its query (no email or tokens), status and a few headers.
+  {
+    const ses = session.fromPartition('persist:sc');
+    ses.setUserAgent(CHROME_UA);
+    ses.clearStorageData({ storages: ['serviceworkers'] }).catch(() => {});
+    const LOG = process.env.SORANIX_SCLOG === '1', file = path.join(app.getPath('userData'), 'sc-requests.log');
+    if (LOG) try { fs.writeFileSync(file, ''); } catch {}
+    const line = t => { try { fs.appendFileSync(file, new Date().toISOString().slice(11, 23) + ' ' + t + '\n'); } catch {} };
+    const short = u => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return String(u).slice(0, 80); } };
+    ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: /^https:\/\/(www\.)?soundcloud\.com\/service-worker\.js/.test(d.url) }));
+    ses.webRequest.onBeforeSendHeaders((d, cb) => {
+      const h = d.requestHeaders;
+      for (const k of Object.keys(h)) if (k.toLowerCase() === 'user-agent' && h[k] !== CHROME_UA) h[k] = CHROME_UA;
+      if (LOG && /soundcloud|captcha-delivery|google|apple|facebook/.test(d.url) && d.resourceType !== 'image' && d.resourceType !== 'media')
+        line(`>> ${d.method} ${short(d.url)} [${d.resourceType}] ua=${(h['User-Agent'] || '').slice(0, 120)} ch=${h['sec-ch-ua'] || '-'} lang=${h['Accept-Language'] || '-'}`);
+      cb({ requestHeaders: h });
+    });
+    if (LOG) {
+      ses.webRequest.onCompleted(d => {
+        if (d.statusCode < 300 && d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame' && d.resourceType !== 'xhr') return;
+        const g = k => { const v = Object.entries(d.responseHeaders || {}).find(([n]) => n.toLowerCase() === k)?.[1]; return v ? String(v).slice(0, 80) : '-'; };
+        line(`<< ${d.statusCode} ${d.method} ${short(d.url)} [${d.resourceType}] server=${g('server')} dd=${g('x-datadome')} cache=${g('x-cache')} cf=${g('x-amz-cf-id')}`);
+      });
+      ses.webRequest.onErrorOccurred(d => line(`!! ${d.error} ${d.method} ${short(d.url)} [${d.resourceType}]`));
+    }
+  }
   function scWindow() {
     if (scw && !scw.isDestroyed()) return scw;
     const ses = session.fromPartition('persist:sc');
     // a plain Chrome, which is what this is (only the app's name is left out)
     ses.setUserAgent(CHROME_UA);
     scw = new BrowserWindow({
-      width: 1100, height: 760, show: false, title: 'Soranix - SoundCloud', icon: ICON, autoHideMenuBar: true,
+      width: 1000, height: 780, show: false, title: 'Soranix - SoundCloud', icon: ICON, autoHideMenuBar: true,
       webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     scw.on('close', e => { if (!quitting) { e.preventDefault(); scw.hide(); } }); // closing just hides it
-    scw.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' }; });
+    // "Continue with Google / Apple / Facebook" open their sign-in pop-up in this same browser
+    // (as in Aurora: the pop-up hands the sign-in back to the page that opened it). A pop-up that
+    // starts blank (sign-in buttons often open it empty, then send it on) is allowed too, and so
+    // are the pop-up's own pop-ups (Google's account chooser, Apple's two-step code); anything
+    // else opens in your own browser.
+    scPopups(scw.webContents, ses);
     return scw;
   }
   ipcMain.handle('sc', async (_e, fn) => {
@@ -653,6 +869,8 @@ app.whenReady().then(async () => {
     // log out: your login (and everything else the SoundCloud session keeps) is cleared
     if (fn === 'logout') { await session.fromPartition('persist:sc').clearStorageData(); return true; }
     if (fn === 'signin') return scSignIn();
+    // a change may be coming (a menu opened): the page starts loading now, so it's ready
+    if (fn === 'warm') { if ((await scCookies()).oauth_token) { clearTimeout(scPageIdle); scPage().then(scPageDone, () => {}); } return true; }
     const w = scWindow();
     if (fn === 'show') { w.show(); w.focus(); return true; }
     if (fn === 'hide') { w.hide(); return true; }
@@ -706,7 +924,109 @@ app.whenReady().then(async () => {
     }
     return true;
   }
+  // ---- Changes (likes, playlists) go out from a real soundcloud.com page, like Aurora's
+  // SoundCloudWebWriter: SoundCloud's bot protection (DataDome) turns away changes that don't come
+  // from a browser it has seen. A hidden soundcloud.com page (the SoundCloud session, so your
+  // login and its pass are there) runs the site's own scripts, its protection included, and the
+  // change is sent from inside it the way the site sends it: with your login, the protection's
+  // cookie and its id header. Closed again 2 minutes after the last change.
+  let scPageIdle = null, scPageBusy = Promise.resolve();
+  // Ready as soon as the page itself is there (not after all its ads) and the protection's cookie
+  // is set; one load at a time (a change and an early "warm" share it).
+  let scPageLoading = null;
+  async function scPage() {
+    const w = scWindow();
+    if (scPageLoading) { await scPageLoading; return w; }
+    const u = w.webContents.getURL();
+    if (u.startsWith(SC_WEB + '/') && !w.webContents.isLoading()) return w;
+    scPageLoading = (async () => {
+      const ready = new Promise(res => { const t = setTimeout(res, 20000); w.webContents.once('dom-ready', () => { clearTimeout(t); res(); }); });
+      if (!u.startsWith(SC_WEB + '/')) w.loadURL(SC_URL);
+      await ready;
+      for (let i = 0; i < 30; i++) {
+        if (i >= 3 && (await scSes().cookies.get({ url: SC_WEB, name: 'datadome' }).catch(() => [])).length) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+    })();
+    try { await scPageLoading; } finally { scPageLoading = null; }
+    return w;
+  }
+  function scPageDone() {
+    clearTimeout(scPageIdle);
+    scPageIdle = setTimeout(() => { if (scw && !scw.isDestroyed() && !scw.isVisible()) { scw.destroy(); scw = null; } }, 120000);
+  }
+  async function scPageFetch(w, method, url, token, body) {
+    const js = `(async () => {
+      const dd = (document.cookie.match(/(?:^|; )datadome=([^;]+)/) || [])[1];
+      const h = { Authorization: ${JSON.stringify('OAuth ' + token)}, Accept: 'application/json', 'Content-Type': 'application/json' };
+      if (dd) h['x-datadome-clientid'] = dd;
+      try {
+        const r = await fetch(${JSON.stringify(url)}, { method: ${JSON.stringify(method)}, credentials: 'include', headers: h, body: ${body ? JSON.stringify(JSON.stringify(body)) : 'undefined'} });
+        return { status: r.status, text: await r.text() };
+      } catch (e) { return { status: 0, text: String(e) }; }
+    })()`;
+    const r = await Promise.race([w.webContents.executeJavaScript(js, true), new Promise(res => setTimeout(() => res({ status: 0, text: 'timeout' }), 20000))]);
+    if (!r?.status) throw new Error('Could not connect to SoundCloud. Please retry.');
+    return r;
+  }
+  // SoundCloud's check, when it asks: shown in that page for you to pass yourself (Soranix never
+  // answers it). Its frame hands the page the cookie it earned, as the site's own script does.
+  function scCheckUrl(status, text) {
+    if (status !== 403) return null;
+    try { const u = new URL(JSON.parse(text).url); return u.protocol === 'https:' && /(^|\.)captcha-delivery\.com$/.test(u.hostname) ? u.href : null; } catch { return null; }
+  }
+  async function scPageCheck(w, url) {
+    const shown = () => { w.setTitle('Soranix - SoundCloud check (pass it to continue)'); w.show(); w.focus(); };
+    shown();
+    const js = `new Promise(res => {
+      const f = document.createElement('iframe'); f.id = 'soranix-check'; f.src = ${JSON.stringify(url)};
+      f.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;border:0;z-index:2147483647;background:#fff';
+      const h = e => {
+        let host = ''; try { host = new URL(e.origin).hostname; } catch (x) { return; }
+        if (host !== 'captcha-delivery.com' && !host.endsWith('.captcha-delivery.com')) return;
+        let d = e.data; try { if (typeof d === 'string') d = JSON.parse(d); } catch (x) { return; }
+        if (!d || !d.cookie) return;
+        document.cookie = d.cookie; f.remove(); removeEventListener('message', h); res(true);
+      };
+      addEventListener('message', h);
+      window.__sxCheckCancel = () => { f.remove(); removeEventListener('message', h); res(false); };
+      document.body.appendChild(f);
+    })`;
+    let onHide;
+    const closed = new Promise(res => { onHide = () => res(false); w.once('hide', onHide); });
+    const ok = await Promise.race([w.webContents.executeJavaScript(js, true).catch(() => false), closed, new Promise(res => setTimeout(() => res(false), 300000))]);
+    w.removeListener('hide', onHide);
+    if (!ok) w.webContents.executeJavaScript('window.__sxCheckCancel && __sxCheckCancel()').catch(() => {});
+    if (w.isVisible()) w.hide();
+    return !!ok;
+  }
+  // a change, from the page; one at a time
+  function scWrite(method, url, token, body) {
+    const run = scPageBusy.then(async () => {
+      clearTimeout(scPageIdle);
+      try {
+        let w = await scPage();
+        let r = await scPageFetch(w, method, url, token, body);
+        const check = scCheckUrl(r.status, r.text);
+        if (check) {
+          if (!(await scPageCheck(w, check))) return r;
+          // the page's protection script still holds the refused visit: a fresh page, then once more
+          w.loadURL(SC_URL); w = await scPage();
+          r = await scPageFetch(w, method, url, token, body);
+        }
+        return r;
+      } finally { scPageDone(); }
+    });
+    scPageBusy = run.catch(() => {});
+    return run;
+  }
   const scGet = (pathOrUrl, retry = false) => scReq('GET', pathOrUrl, null, retry);
+  let scMe = { tok: '', id: '' };
+  async function scMeId() {
+    const tok = (await scCookies()).oauth_token?.value || '';
+    if (tok && scMe.tok === tok && scMe.id) return scMe.id;
+    const me = await scGet('/me'); scMe = { tok, id: String(me.id) }; return scMe.id;
+  }
   async function scReq(method, pathOrUrl, body = null, retry = false) {
     const u = new URL(String(pathOrUrl).startsWith('https://') ? pathOrUrl : SC_API + pathOrUrl);
     if (u.origin !== SC_API) throw new Error('not a SoundCloud address');
@@ -719,10 +1039,15 @@ app.whenReady().then(async () => {
     if (body) headers['Content-Type'] = 'application/json';
     if (c.oauth_token) headers.Authorization = 'OAuth ' + c.oauth_token.value;
     if (c.datadome) headers.Cookie = 'datadome=' + c.datadome.value;   // (a passed human check counts)
-    let r;
-    try { r = await fetch(u, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) }); }
-    catch { throw new Error('Could not connect to SoundCloud. Please retry.'); }
-    const text = await r.text();
+    let r, text;
+    if (method !== 'GET' && c.oauth_token) {
+      const w = await scWrite(method, u.href, c.oauth_token.value, body);
+      r = { status: w.status, ok: w.status >= 200 && w.status < 300 }; text = w.text;
+    } else {
+      try { r = await fetch(u, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) }); }
+      catch { throw new Error('Could not connect to SoundCloud. Please retry.'); }
+      text = await r.text();
+    }
     if (r.status === 403 && /captcha-delivery\.com/.test(text)) throw new Error(SC_VERIFY);
     // a stale client id is refused like a bad login: once more with a fresh id (and a fresh login)
     if ((r.status === 401 || r.status === 403) && !retry) { if (r.status === 401 && c.oauth_token) await scRefresh(); return scReq(method, pathOrUrl, body, true); }
@@ -751,6 +1076,7 @@ app.whenReady().then(async () => {
     if (/playlist/.test(a.kind || '')) {
       const album = /album|ep|single|compilation/i.test(a.set_type || '');
       return { type: album ? 'album' : 'playlist', id: a.kind === 'system-playlist' && a.urn ? 'urn:' + a.urn : scPath(a.permalink_url), name: a.title || a.short_title || '',
+        num: a.kind === 'system-playlist' ? undefined : a.id, ownerId: a.user_id ?? a.user?.id, sharing: a.sharing, description: a.description || '', link: a.permalink_url || '',
         sub: [album ? 'Album' : 'Playlist', a.user?.username || a.made_for?.username || '', a.release_date ? String(a.release_date).slice(0, 4) : a.track_count ? `${a.track_count} songs` : ''].filter(Boolean).join(' • '), img, imgLarge };
     }
     return null;
@@ -763,6 +1089,13 @@ app.whenReady().then(async () => {
     return tracks.map(t => have.get(String(t?.id))).map(scSong).filter(Boolean);
   }
   const scResolve = p => scGet('/resolve?url=' + encodeURIComponent(SC_WEB + String(p)));
+  async function scOwnPlaylist(id) {
+    if (String(id).startsWith('urn:')) throw new Error('SoundCloud\'s own mixes can\'t be changed');
+    const pl = await scResolve(id), me = await scMeId();
+    if (!pl?.id) throw new Error('SoundCloud could not find this playlist');
+    if (String(pl.user_id ?? pl.user?.id) !== me) throw new Error('this isn\'t your playlist');
+    return pl;
+  }
   const SC_FN = {
     async signedIn() { return !!(await scCookies()).oauth_token; },
     // your login, pasted from your own browser (Firefox / Chrome: the soundcloud.com cookie
@@ -800,14 +1133,55 @@ app.whenReady().then(async () => {
       return scFullTracks(pl?.tracks || []);
     },
     async album(id) { return SC_FN.playlist(id); },
+    // a pasted / copied SoundCloud link: a song, a playlist or album, or someone's page (their popular songs)
+    async link(url) {
+      const u = new URL(String(url));
+      if (!/(^|\.)soundcloud\.com$/i.test(u.hostname)) throw new Error('not a SoundCloud link');
+      const x = await scGet('/resolve?url=' + encodeURIComponent(SC_WEB + u.pathname));
+      if (x?.kind === 'track') { const s = scSong(x); if (!s) throw new Error('SoundCloud doesn\'t play this song here'); return { kind: 'song', title: s.title, sub: s.artists.join(', '), songs: [s] }; }
+      if (x?.kind === 'playlist' || x?.kind === 'system-playlist') return { kind: 'playlist', title: x.title || '', sub: x.user?.username || 'SoundCloud', img: scArt(x.artwork_url || '', 't67x67'), songs: await scFullTracks(x.tracks || []) };
+      if (x?.kind === 'user') return { kind: 'artist', title: x.username || '', sub: 'Popular songs', img: scArt(x.avatar_url || '', 't67x67'), songs: scList(await scGet(`/users/${x.id}/toptracks?limit=50`)).map(scSong).filter(Boolean) };
+      throw new Error('Soranix can\'t play this kind of SoundCloud link');
+    },
     async artist(p) { const u = await scResolve(p); return scList(await scGet(`/users/${u.id}/toptracks?limit=50`)).map(scSong).filter(Boolean); },
     async liked() { const me = await scGet('/me'); return scList(await scGet(`/users/${me.id}/track_likes?limit=200`)).map(x => scSong(x.track)).filter(Boolean); },
+    // your library: the playlists and albums you made or liked (and SoundCloud's mixes you saved),
+    // newest first, every page (up to 500); own = made by you (liked ones can be unliked)
     async playlists() {
-      return scList(await scGet('/me/library/all?limit=50')).map(x => scCard(x.playlist || x.system_playlist)).filter(Boolean).map(p => ({ id: p.id, name: p.name, sub: p.sub, img: p.img }));
+      const out = [];
+      let next = '/me/library/all?limit=50';
+      for (let i = 0; next && i < 10; i++) {
+        const j = await scGet(next);
+        for (const x of scList(j)) {
+          const raw = x.playlist || x.system_playlist, c = scCard(raw);
+          if (c) out.push({ id: c.id, name: c.name, sub: c.sub, img: c.img, own: !/like/i.test(String(x.type || '')) && !x.system_playlist, kind: String(x.type || ''),
+            num: c.num, sharing: c.sharing, description: c.description, link: c.link });
+        }
+        next = j?.next_href || null;
+      }
+      return out;
+    },
+    // a new playlist (private), with songs if given
+    async newPlaylist(title, ids) {
+      const name = String(title || '').trim().slice(0, 100);
+      if (!name) throw new Error('give the playlist a name');
+      const tracks = (ids || []).map(Number).filter(Boolean);
+      const pl = await scReq('POST', '/playlists', { playlist: { title: name, sharing: 'private', tracks } });
+      const c = scCard(pl); if (!c) throw new Error('SoundCloud did not make the playlist');
+      return c;
+    },
+    // like (save to your library) or unlike someone's playlist or album
+    async likePlaylist(id, on, num, ownerId) {
+      if (String(id).startsWith('urn:')) throw new Error('SoundCloud\'s own mixes can\'t be liked here');
+      const pl = num ? { id: num, user_id: ownerId } : await scResolve(id), me = await scMeId();
+      if (!pl?.id) throw new Error('SoundCloud could not find this playlist');
+      if (String(pl.user_id ?? pl.user?.id) === me) throw new Error('this is your own playlist');
+      await scReq(on ? 'PUT' : 'DELETE', `/users/${me}/playlist_likes/${pl.id}`);
+      return true;
     },
     // your Likes and your playlists (signed in): what SoundCloud's own buttons do
-    async like(ids) { const me = await scGet('/me'); for (const id of ids || []) await scReq('PUT', `/users/${me.id}/track_likes/${encodeURIComponent(String(id))}`); return true; },
-    async unlike(ids) { const me = await scGet('/me'); for (const id of ids || []) await scReq('DELETE', `/users/${me.id}/track_likes/${encodeURIComponent(String(id))}`); return true; },
+    async like(ids) { const me = await scMeId(); for (const id of ids || []) await scReq('PUT', `/users/${me}/track_likes/${encodeURIComponent(String(id))}`); return true; },
+    async unlike(ids) { const me = await scMeId(); for (const id of ids || []) await scReq('DELETE', `/users/${me}/track_likes/${encodeURIComponent(String(id))}`); return true; },
     async addToPlaylist(id, ids) {
       if (String(id).startsWith('urn:')) throw new Error('SoundCloud\'s own mixes can\'t be changed');
       const pl = await scResolve(id), me = await scGet('/me');
@@ -816,6 +1190,40 @@ app.whenReady().then(async () => {
       if (!add.length) return true;
       await scReq('PUT', `/playlists/${pl.id}`, { playlist: { tracks: [...have, ...add] } });
       return true;
+    },
+    // ---- your own playlists: rename / description / public or private, delete, remove and move songs
+    async editPlaylist(id, change) {
+      const pl = await scOwnPlaylist(id), body = {};
+      if (change?.title != null) { const t = String(change.title).trim().slice(0, 100); if (!t) throw new Error('give the playlist a name'); body.title = t; }
+      if (change?.description != null) body.description = String(change.description).slice(0, 4000);
+      if (change?.sharing != null) { if (!['public', 'private'].includes(change.sharing)) throw new Error('bad sharing'); body.sharing = change.sharing; }
+      const j = await scReq('PUT', `/playlists/${pl.id}`, { playlist: body });
+      return scCard(j || { ...pl, ...body });
+    },
+    // a song's SoundCloud page (for Copy link, when the row doesn't carry it)
+    async trackLink(id) { const t = await scGet('/tracks/' + encodeURIComponent(String(id))); return t?.permalink_url || ''; },
+    async deletePlaylist(id) { const pl = await scOwnPlaylist(id); await scReq('DELETE', `/playlists/${pl.id}`); return true; },
+    async removeFromPlaylist(id, ids) {
+      const pl = await scOwnPlaylist(id), gone = new Set((ids || []).map(String));
+      const now = (pl.tracks || []).map(t => Number(t.id)), keep = now.filter(n => !gone.has(String(n)));
+      if (keep.length !== now.length) await scReq('PUT', `/playlists/${pl.id}`, { playlist: { tracks: keep } });
+      return now.length - keep.length;
+    },
+    // where: 'up' | 'down' | 'top' | 'bottom' (the songs keep their order among themselves)
+    async moveInPlaylist(id, ids, where) {
+      const pl = await scOwnPlaylist(id), pick = new Set((ids || []).map(String));
+      const now = (pl.tracks || []).map(t => Number(t.id));
+      let order = now.slice();
+      if (where === 'top' || where === 'bottom') {
+        const moved = order.filter(n => pick.has(String(n))), rest = order.filter(n => !pick.has(String(n)));
+        order = where === 'top' ? [...moved, ...rest] : [...rest, ...moved];
+      } else if (where === 'up') {
+        for (let i = 1; i < order.length; i++) if (pick.has(String(order[i])) && !pick.has(String(order[i - 1]))) [order[i - 1], order[i]] = [order[i], order[i - 1]];
+      } else if (where === 'down') {
+        for (let i = order.length - 2; i >= 0; i--) if (pick.has(String(order[i])) && !pick.has(String(order[i + 1]))) [order[i + 1], order[i]] = [order[i], order[i + 1]];
+      } else throw new Error('bad move');
+      if (order.join() !== now.join()) await scReq('PUT', `/playlists/${pl.id}`, { playlist: { tracks: order } });
+      return order.map(String);
     },
     async account() { if (!(await scCookies()).oauth_token) return null; const a = await scGet('/me'); return { name: a.username || a.full_name || '', handle: a.permalink ? '@' + a.permalink : '' }; },
     // a song's stream: SoundCloud's signed link to it (HLS or a plain file), like Aurora; previews
@@ -831,56 +1239,131 @@ app.whenReady().then(async () => {
       return { url: s.url, hls: pick.format.protocol === 'hls', track: scSong(t) };
     },
   };
+  // ---- Links: play a Spotify / YouTube Music / SoundCloud link in Soranix
+  // short links (spotify.link, on.soundcloud.com) are followed to the real page (one request)
+  ipcMain.handle('resolve-link', async (_e, url) => {
+    const u = new URL(String(url));
+    if (!/^(spotify\.link|spotify\.app\.link|on\.soundcloud\.com)$/i.test(u.hostname)) throw new Error('not a short link');
+    const r = await fetch(u.href, { redirect: 'follow', headers: { 'user-agent': CHROME_UA } });
+    let to = r.url;
+    if (/spotify\.(app\.)?link$/i.test(new URL(to).hostname)) to = ((await r.text()).match(/https:\/\/open\.spotify\.com\/[^"'\s<>\\?]+/) || [])[0] || to;
+    return to;
+  });
+  // the link Soranix was started with (asked for once, when the player is ready)
+  ipcMain.handle('start-link', () => { const l = startLink; startLink = ''; return l; });
+  // Settings > Links > Play copied links: a new music link copied in another app (Discord,
+  // Telegram, a browser...) shows a Windows notification, and clicking it plays the link.
+  // The clipboard is watched by a tiny helper (helpers/clip.exe), not by Soranix itself:
+  // reading the clipboard waits on whichever app put something there, and a stuck app would
+  // freeze Soranix. Windows tells the helper when the clipboard changes (no polling); it quits
+  // with Soranix.
+  let clipProc = null, clipNote = null;
+  const clipStop = () => { try { clipProc?.kill(); } catch {} clipProc = null; };
+  app.on('will-quit', clipStop);
+  ipcMain.handle('link-watch', (_e, on) => {
+    clipStop();
+    if (!on || !IS_WIN) return false;
+    const exe = path.join(ROOT, 'helpers', 'clip.exe');
+    if (!fs.existsSync(exe)) return false;
+    clipProc = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    clipProc.on('error', () => { clipProc = null; });
+    let buf = '';
+    clipProc.stdout.on('data', d => {
+      buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
+      for (const l of lines) {
+        const t = Buffer.from(l.trim(), 'base64').toString('utf8');
+        if (t && win && !win.isDestroyed()) win.webContents.send('link-event', { type: 'copied', text: t });
+      }
+    });
+    const me = clipProc; clipProc.on('exit', () => { if (clipProc === me) clipProc = null; });
+    return true;
+  });
+  ipcMain.handle('link-notify', (_e, title, body, text) => {
+    if (!Notification.isSupported()) return false;
+    try { clipNote?.close(); } catch {}
+    clipNote = new Notification({ title: String(title), body: String(body), silent: true });
+    noteLink = { text: String(text), at: Date.now() };
+    clipNote.on('click', () => {
+      noteLink = null;
+      if (host && !host.isDestroyed()) { if (host.isMinimized()) host.restore(); host.show(); }
+      if (win && !win.isDestroyed()) { win.focus(); win.webContents.send('link-event', { type: 'open', text: String(text) }); }
+    });
+    clipNote.show();
+    return true;
+  });
+  // Settings > Links > Open spotify: links in Soranix: Windows sends spotify: links (from Discord,
+  // browsers, the "Open in app" buttons) to Soranix instead of the Spotify app. What was there
+  // before is kept and put back when it's turned off. (The Spotify app takes them back each time
+  // it starts, so Soranix sets this again at each start while it's on.)
+  const SP_KEY = 'HKCU\\Software\\Classes\\spotify', SP_CMD = SP_KEY + '\\shell\\open\\command';
+  const SP_SAVE = path.join(app.getPath('userData'), 'spotify-links.json');
+  const reg = args => new Promise(res => execFile('reg', args, { windowsHide: true }, (err, out) => res(err ? null : String(out))));
+  const spCmdNow = async () => { const o = await reg(['query', SP_CMD, '/ve']); return o ? (o.match(/REG_(?:EXPAND_)?SZ\s+(.*)/) || [])[1]?.trim() || '' : ''; };
+  const spMine = () => `"${process.execPath}"${app.isPackaged ? '' : ` "${ROOT}"`} "%1"`;
+  ipcMain.handle('spotify-links', async (_e, on) => {
+    if (!IS_WIN) return { on: false, error: 'Windows only' };
+    const now = await spCmdNow(), mine = spMine();
+    if (on) {
+      if (now !== mine) {
+        if (now) fs.writeFileSync(SP_SAVE, JSON.stringify({ prev: now }));
+        await reg(['add', SP_KEY, '/v', 'URL Protocol', '/d', '', '/f']);
+        await reg(['add', SP_CMD, '/ve', '/d', mine, '/f']);
+      }
+      return { on: (await spCmdNow()) === mine };
+    }
+    if (now === mine) {
+      let prev = ''; try { prev = JSON.parse(fs.readFileSync(SP_SAVE, 'utf8')).prev || ''; } catch {}
+      if (prev) await reg(['add', SP_CMD, '/ve', '/d', prev, '/f']);
+      else await reg(['delete', SP_KEY, '/f']);
+    }
+    return { on: false };
+  });
+
   ipcMain.handle('scapi', async (_e, fn, args) => {
     if (!Object.hasOwn(SC_FN, fn)) throw new Error('unknown SoundCloud call');
     return SC_FN[fn](...(Array.isArray(args) ? args : []));
   });
 
-  // ---- Sign in to SoundCloud: a SoundCloud window of its own, with a session of its own (persist:sc-login, so the
-  // earlier windows' history doesn't come along), introducing itself as the Chrome it's built on.
-  // You sign in on SoundCloud's page yourself, its checks included; as soon as SoundCloud gives
-  // the window your login, Soranix takes it over (into the SoundCloud session above) and closes it.
+  // ---- Sign in to SoundCloud, built like Aurora: ONE SoundCloud browser (the persist:sc session)
+  // for everything: the sign-in page, SoundCloud's check and the hidden pages that send changes
+  // share the same saved profile, so your login and any check you pass stay with the pages that
+  // use them (nothing is copied between browsers). You sign in on SoundCloud's own page
+  // yourself; when SoundCloud gives the page your login, Soranix checks it and hides the window.
+  // The old separate sign-in browser (persist:sc-login) and its saved data are removed.
   // (the bookmark sign-in of a test build registered soranix:// links: that's undone)
   try { app.removeAsDefaultProtocolClient('soranix', process.execPath, app.isPackaged ? [] : [ROOT]); } catch {}
-  let scSignWin = null;
+  for (const old of ['sc-login', 'sc-signin']) try { fs.rmSync(path.join(app.getPath('userData'), 'Partitions', old), { recursive: true, force: true }); } catch {}
+  let scSigning = null;
   function scSignIn() {
-    if (scSignWin && !scSignWin.isDestroyed()) { scSignWin.show(); scSignWin.focus(); return true; }
-    const ses = session.fromPartition('persist:sc-login');
-    ses.setUserAgent(CHROME_UA);
+    const w = scWindow();
+    w.setTitle('Soranix - Sign in to SoundCloud');
+    w.show(); w.focus();
+    if (scSigning) return true;
+    const ses = scSes();
     const send = m => { if (win && !win.isDestroyed()) win.webContents.send('ytm-event', m); };
     let busy = false;
-    // Like Aurora: the login AND its renewal key (oauth_refresh_token) are taken, so Soranix can
-    // renew the login itself when it runs out (a day), and you stay signed in.
-    const take = async value => {
+    const done = () => { ses.cookies.removeListener('changed', onCookie); w.removeListener('hide', onHide); scSigning = null; };
+    const take = async () => {
       if (busy) return; busy = true;
       await new Promise(r => setTimeout(r, 1500));   // (the renewal key comes in the same answer)
       try {
-        const all = await ses.cookies.get({ domain: 'soundcloud.com' }).catch(() => []);
-        const tok = all.find(c => c.name === 'oauth_token')?.value || value;
-        const account = await SC_FN.setLogin(tok);
-        for (const c of all) if (c.name === 'oauth_refresh_token' || c.name === 'datadome')
-          await scSes().cookies.set({ url: SC_WEB, name: c.name, value: c.value, domain: c.domain, path: c.path || '/', secure: true, httpOnly: !!c.httpOnly,
-            expirationDate: c.expirationDate || Math.floor(Date.now() / 1000) + 30 * 86400 }).catch(() => {});
-        send({ type: 'sc-login', account });
-        if (scSignWin && !scSignWin.isDestroyed()) scSignWin.destroy();
+        const me = await scGet('/me');
+        send({ type: 'sc-login', account: { name: me.username || me.full_name || '', handle: me.permalink ? '@' + me.permalink : '' } });
+        done();
+        if (!w.isDestroyed()) { w.hide(); scPageDone(); }
       } catch (e) { busy = false; send({ type: 'sc-login', error: e.message }); }
     };
     const onCookie = (_e, c, _cause, removed) => {
-      if (!removed && c.name === 'oauth_token' && /(^|\.)soundcloud\.com$/.test(String(c.domain).replace(/^\./, '')) && c.value) take(c.value);
+      if (!removed && c.name === 'oauth_token' && c.value && /(^|\.)soundcloud\.com$/.test(String(c.domain).replace(/^\./, ''))) take();
     };
+    const onHide = () => { if (!busy) { done(); scPageDone(); } };   // (closed without signing in)
     ses.cookies.on('changed', onCookie);
-    scSignWin = new BrowserWindow({
-      width: 1000, height: 780, title: 'Soranix - Sign in to SoundCloud', icon: ICON, autoHideMenuBar: true,
-      webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true },
-    });
-    scSignWin.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' }; });
-    scSignWin.on('closed', () => { ses.cookies.removeListener('changed', onCookie); scSignWin = null; });
-    // signed in here already (an earlier time): that login is taken right away
-    ses.cookies.get({ url: SC_WEB, name: 'oauth_token' }).then(c => { if (c[0]?.value) take(c[0].value); }).catch(() => {});
-    scSignWin.loadURL('https://soundcloud.com/signin');
+    w.once('hide', onHide);
+    scSigning = true;
+    clearTimeout(scPageIdle);
+    w.loadURL('https://soundcloud.com/signin');
     return true;
   }
-  app.on('before-quit', () => { try { if (scSignWin && !scSignWin.isDestroyed()) scSignWin.destroy(); } catch {} });
   // ---------------------------------------------------------------- Discord activity
   // "Listening to YouTube Music / SoundCloud / Spotify" on your Discord profile: Soranix talks to
   // the Discord app on this PC the way games do (its local connection, nothing over the internet

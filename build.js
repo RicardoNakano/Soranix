@@ -9,7 +9,7 @@ const ROOT = __dirname;
 const OUT = path.join(ROOT, 'release', 'Soranix');
 const DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
 const RCEDIT = path.join(ROOT, 'node_modules', 'rcedit', 'bin', 'rcedit-x64.exe');
-const APP_FILES = ['main.js', 'preload.js', 'index.html', 'app.js', 'ytm.js', 'ytm-bridge.js', 'ytm-preload.js', 'style.css', 'manifest.json'];
+const APP_FILES = ['main.js', 'preload.js', 'index.html', 'app.js', 'ytm.js', 'ytm-bridge.js', 'ytm-preload.js', 'eq-frame.js', 'spw-preload.js', 'style.css', 'manifest.json'];
 const pkg = require('./package.json');
 
 const step = s => console.log('\n== ' + s);
@@ -28,6 +28,7 @@ for (const f of fs.readdirSync(path.join(ROOT, 'icons')).filter(f => /\.(png|ico
   fs.copyFileSync(path.join(ROOT, 'icons', f), path.join(appDir, 'icons', f));
 fs.mkdirSync(path.join(appDir, 'helpers'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'helpers', 'balance.exe'), path.join(appDir, 'helpers', 'balance.exe'));
+fs.copyFileSync(path.join(ROOT, 'helpers', 'clip.exe'), path.join(appDir, 'helpers', 'clip.exe'));
 fs.mkdirSync(path.join(appDir, 'vendor'), { recursive: true });
 for (const f of fs.readdirSync(path.join(ROOT, 'vendor')))
   fs.copyFileSync(path.join(ROOT, 'vendor', f), path.join(appDir, 'vendor', f));

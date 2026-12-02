@@ -160,6 +160,14 @@ async function api(path, { method = 'GET', body, bulk = false, cache = 0 } = {},
     const c = await DB.get('get:' + path);
     if (c && Date.now() - c.at < cache) return c.j;
   }
+  // heavy reads: through the Spotify web session when it's there (no Web API request at all)
+  if (method === 'GET' && attempt === 0 && SPW.on) {
+    try { const j = await spwRoute(path); if (j) { if (cache) saveAnswer(path, j); return j; } }
+    catch (e) {
+      SPW.fails++; console.log('[spw]', reqKey(path), e.message);
+      if (/signed out|not signed in|429/.test(e.message)) { SPW.ok = false; SPW.checked = Date.now(); }   // (a minute on the Web API, then it looks again)
+    }
+  }
   const key = reqKey(path);
   const held = (REQ.keyPause[key] || 0) - Date.now();
   if (held > 0) {   // Spotify told us to leave this kind of request alone for a while
@@ -248,7 +256,7 @@ function onState(s) {
   Object.assign(S, { track: t, paused: s.paused, pos: s.position, dur: s.duration, ts: performance.now(), shuffle: s.shuffle, repeat: s.repeat_mode });
   if (!s.paused) S.stopped = false;
   if (changed && S.track && S.sleepEnd) { S.sleepEnd = false; S.player?.pause(); showMsg('SLEEP TIMER: GOOD NIGHT', 4000); }
-  if (changed) { S.marqX = 0; renderPL(); markLibCurrent(); lyricsForCurrent(); queuePlayed(t); upNextSoon(); setTimeout(() => reportPlayer(), 1500); notePlayContext(s, t); }
+  if (changed) { S.marqX = 0; renderPL(); markLibCurrent(); lyricsForCurrent(); eqSongChanged(t); queuePlayed(t); upNextSoon(); setTimeout(() => reportPlayer(), 1500); notePlayContext(s, t); }
   if (RADIO.on) radioTick(changed, s.paused);
   osMedia(changed);
   renderStatus();
@@ -359,6 +367,7 @@ function setupMain() {
   $('#tog-rep').onclick = () => T.repeat();
   $('#tog-eq').onclick = () => showWin('eq', !isShown('eq'));
   $('#tog-pl').onclick = () => showWin('pl', !isShown('pl'));
+  $('#tog-eqz').onclick = () => toggleEqWin();
   // the logo shows / hides the Spotify library window
   // the logo: in the desktop app, a switch between Spotify and YouTube Music; in a browser, the library
   $('#acct').onclick = () => (window.desktop?.ytm ? serviceSwitch() : showWin('lib', !isShown('lib')));
@@ -431,6 +440,7 @@ function setVol(v, quiet, fromRemote) {
   S.vol = Math.max(0, Math.min(100, Math.round(v))); LS.set('vol', S.vol);
   placeH($('#vol'), S.vol / 100);
   $('#vol').style.setProperty('--h', Math.round(120 - S.vol * 1.2));
+  const sh = ytVolHue(S.vol); if (sh != null) $('#vol').style.setProperty('--sh', sh);   // (YouTube Music / SoundCloud colours)
   if (!fromRemote) { S.volSetAt = Date.now(); S.player?.setVolume(S.vol / 100); }
   if (!quiet) showMsg('VOLUME: ' + S.vol + '%');
 }
@@ -708,6 +718,7 @@ function mixHandoff(i) {
 }
 /* after the switch: the player is ready, play the song we switched for */
 function mixResume() {
+  linkResume();
   const r = LS.get('mixResume'); if (!r) return;
   LS.del('mixResume');
   if (Date.now() - r.at > 60000) return;
@@ -861,7 +872,7 @@ function setupLib() {
   // Liked Songs / a playlist open: search inside it; anywhere else: search all of Spotify
   $('#b-search').onclick = () => doSearch();
   $('#q').onkeydown = e => {
-    if (e.key === 'Enter') doSearch();
+    if (e.key === 'Enter') { const lk = parseMusicLink($('#q').value); if (lk && /^\s*(https?:\/\/|spotify:)/i.test($('#q').value)) { $('#q').value = ''; playLink(lk); } else doSearch(); }
     else if (e.key === 'Escape' && listSearchable(L.view)) { $('#q').value = ''; filterView(''); }
   };
   let typing = 0;
@@ -1270,6 +1281,7 @@ async function embedTracks(p) {
 }
 async function openPlaylist(p) {
   const mine = S.me && (p.ownerId === S.me.id || p.collab);
+  if (!mine && await spwReady()) return openOwnPlaylist(p);
   if (!mine) {
     const base = { node: 'pl:' + p.id, kind: 'track', title: p.name, sub: 'by ' + (p.owner || 'someone else'), img: p.img, ctx: p.uri };
     const none = "Spotify didn't share this playlist's songs (a private playlist can't be listed). You can still press Play to hear it.";
@@ -1290,7 +1302,7 @@ async function openPlaylist(p) {
 async function openOwnPlaylist(p) {
   const node = 'pl:' + p.id;
   const mapItem = (it, pos) => { const r = mapTrack(it.item || it.track, { ctx: p.uri }); if (r) r.pos = pos; return r; };
-  const base = { node, kind: 'track', title: p.name, sub: 'by ' + p.owner, img: p.img, ctx: p.uri };
+  const base = { node, kind: 'track', title: p.name, sub: 'by ' + (p.owner || 'someone else'), img: p.img, ctx: p.uri };
   const c = await DB.get(node);
   if (c && p.snapshot && c.snapshot === p.snapshot) {
     // nothing changed on Spotify since we saved it: no requests at all (More continues where the saved part ends)
@@ -1533,7 +1545,7 @@ async function tracksOf(r) {
     if (c && snap && c.snapshot === snap && !c.next) return c.rows.slice();
     url = `/playlists/${r.id}/items?limit=50`; map = (it, pos) => { const t = mapTrack(it.item || it.track, { ctx: r.uri }); if (t) t.pos = pos; return t; };
   }
-  else if (r.type === 'playlist') { const e = await embedTracks(r); return e ? e.rows.slice() : []; }   // (someone else's: up to 100)
+  else if (r.type === 'playlist' && !(await spwReady())) { const e = await embedTracks(r); return e ? e.rows.slice() : []; }   // (someone else's: up to 100)
   else return [];
   let n = 0;
   while (url && n++ < 20) { const j = await api(url, { bulk: n > 1, cache: r.type === 'album' ? 90 * DAY : 0 }); all.push(...j.items.map((it, i) => map(it, (j.offset || 0) + i)).filter(Boolean)); url = j.next; }
@@ -1569,14 +1581,14 @@ async function libSend(replace) {
 }
 
 /* ------------------------------------------------------------------ windows */
-const WINS = ['main', 'eq', 'pl', 'lib', 'lyr', 'art', 'md', 'qu', 'mx'];
+const WINS = ['main', 'eq', 'pl', 'lib', 'lyr', 'art', 'md', 'qu', 'mx', 'eqz'];
 let zTop = 10;
 const winEl = k => $(`.win[data-win="${k}"]`);
 const isShown = k => !winEl(k).classList.contains('hidden');
 function showWin(k, on) {
   winEl(k).classList.toggle('hidden', !on);
   const vis = LS.get('shown', { eq: false, pl: false, lib: true }); vis[k] = on; LS.set('shown', vis);
-  $('#tog-eq').classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl'));
+  $('#tog-eq').classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl')); $('#tog-eqz').classList.toggle('on', isShown('eqz'));
   if (on) focusWin(winEl(k));
   reportPlayer();
 }
@@ -1651,7 +1663,7 @@ let lastShape = '';
 function reportShape() {
   if (!window.desktop?.layerShape) return;
   let rects;
-  if ($('.dlg-back')) rects = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
+  if ($('.dlg-back:not(.dlg-float)')) rects = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
   else {
     const M = 10; // room for the soft shadow under each window
     rects = [...$$('.win:not(.hidden)'), ...$$('.menu'), ...$$('.svcfly')].map(el => {
@@ -1907,6 +1919,7 @@ function goAlbum(t) {
   });
 }
 function copyText(text, what) {
+  LINK_SELF = String(text).trim();
   navigator.clipboard.writeText(text).then(() => showMsg(what + ' COPIED', 1500),
     () => winDialog({ title: 'COPY', message: 'Copy this:', fields: [{ value: text }], ok: 'Close', cancel: null }));
 }
@@ -1968,11 +1981,12 @@ async function songMenu(e, tracks, src) {
       : { label: 'Go to artist', key: 'Alt+A', disabled: YT.on ? !artists[0]?.name : !artists[0]?.id, fn: () => (YT.on ? openWebArtist({ name: artists[0].name }) : goArtist(artists[0].id)) },
     { label: 'Go to album', key: 'A', disabled: !one || one.episode, fn: () => goAlbum(one) },
     '-',
-    { label: 'Share', key: 'S', disabled: !one, sub: () => [
-      { label: 'Copy song link', fn: () => copyText('https://open.spotify.com/track/' + (one.id || idOf(one.uri)), 'LINK') },
-      { label: 'Copy Spotify URI', fn: () => copyText(one.uri, 'URI') },
-      { label: 'Copy "Artist - Title"', fn: () => copyText(`${one.artist} - ${one.name}`, 'TITLE') },
-    ] },
+    // a link to each song's own page, on its own service (Spotify, YouTube Music, SoundCloud)
+    { label: 'Share', key: 'S', web: true, disabled: !tracks.length, sub: () => [
+      { label: tracks.length > 1 ? `Copy ${tracks.length} song links` : 'Copy song link', fn: () => copySongLinks(tracks) },
+      one && svcOfRow(one) === 'sp' && { label: 'Copy Spotify URI', fn: () => copyText(one.uri, 'URI') },
+      { label: tracks.length > 1 ? 'Copy "Artist - Title" (all)' : 'Copy "Artist - Title"', fn: () => copyText(tracks.map(t => `${t.artist} - ${t.name}`).join('\n'), 'TITLE') },
+    ].filter(Boolean) },
   ].filter(Boolean);
   openMenu(pos, items);
   // open instantly, then flip the Like item once Spotify answers
@@ -2020,7 +2034,8 @@ function setupContextMenus() {
     if (!L.sel.has(i)) { L.sel = new Set([i]); L.anchor = i; $$('#grid tbody tr[data-i]').forEach(x => x.classList.toggle('sel', L.sel.has(+x.dataset.i))); }
     const rows = [...L.sel].sort((a, b) => a - b).map(k => L.view.rows[k]);
     const tracks = rows.filter(x => x.type === 'track');
-    if (!tracks.length) return rows[0].type === 'playlist' ? playlistMenu(e, rows[0]) : containerMenu(e, rows[0]);
+    // (YouTube Music / SoundCloud playlists: their own menu, as albums and artists, in containerMenu)
+    if (!tracks.length) return rows[0].type === 'playlist' && !YT.on ? playlistMenu(e, rows[0]) : containerMenu(e, rows[0]);
     const pl = L.view.node?.startsWith('pl:') ? S.playlists.find(p => 'pl:' + p.id === L.view.node) : null;
     songMenu(e, tracks, { from: 'lib', playlist: pl });
   });
@@ -2034,6 +2049,7 @@ function mainMenu(e) {
     ['Playlist window', () => showWin('pl', !isShown('pl'))],
     ['Up Next window', () => showWin('eq', !isShown('eq'))],
     ['Queue window', () => toggleQueueWin()],
+    ['Equalizer window   (Alt+G)', () => toggleEqWin()],
     ['Now Playing window', () => toggleLyrics()],
     '-',
     { label: 'Size', sub: () => {
@@ -2061,8 +2077,17 @@ function settingsItems() {
     { label: 'Music service: ' + (YT.on ? W().name : 'Spotify'), sub: serviceMenu },
     { label: 'Discord activity...', fn: discordSettings },
     { label: 'Last.fm' + (lfOn() ? ' (scrobbling)' : ''), sub: lastfmItems },
+    { label: 'Spotify web session' + (SPW.on ? (SPW.ok ? ' (fewer requests)' : '') : ': off'), disabled: !window.desktop?.spw || YT.on, sub: () => [
+      { label: 'On: read playlists, artists, albums and search through Spotify\'s own web player (no Web API limits)', check: SPW.on, fn: () => setSpw(true) },
+      { label: 'Off: Web API only', check: !SPW.on, fn: () => setSpw(false) },
+      '-',
+      { label: SPW.ok ? 'Signed in (with your Spotify login)' : 'Sign in to the web player...', disabled: !SPW.on || SPW.ok, fn: () => { window.desktop.spw('show'); SPW.checked = 0; } },
+    ] },
     { label: 'Hardware acceleration: ' + (!GPUS ? '?' : GPUS.active ? 'on' : 'off') + (GPUS && GPUS.next !== GPUS.active ? ' (changes at restart)' : ''), disabled: !window.desktop?.gpu, sub: gpuItems },
     '-',
+    { label: 'Minimize to tray (icon next to the clock)', check: !!TRAYS?.tray, disabled: !window.desktop?.tray, fn: () => setTray({ tray: !TRAYS?.tray }) },
+    { label: 'Open Soranix when Windows starts' + (TRAYS?.tray ? ' (waits in the tray)' : ''), check: !!TRAYS?.startup, disabled: !window.desktop?.tray, fn: () => setTray({ startup: !TRAYS?.startup }) },
+    { label: 'Links (play Spotify, YouTube Music and SoundCloud links)', sub: linkItems },
     { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
     { label: 'Song covers in the library lists', check: rowArt(), fn: () => setRowArt(!rowArt()) },
@@ -2137,7 +2162,7 @@ function setupKeys() {
 function reveal() { document.documentElement.classList.add('ready'); }
 setTimeout(reveal, 3000);   // whatever happens, never stay invisible
 async function boot() {
-  setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupReorder(); setupMini(); setupMyLists();
+  setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupEq(); setupReorder(); setupMini(); setupMyLists();
   renderStatus();
   requestAnimationFrame(frame);
   const p = new URLSearchParams(location.search);
@@ -2145,7 +2170,9 @@ async function boot() {
   // (Choose your music opens on the player's monitor: the monitors must be known first)
   await Promise.race([S.displaysReady, sleep(1500)]);
   const svc = p.has('code') || p.has('error') ? 'spotify' : await chooseService();
-  setTimeout(S.svcChosenNow, 0);   // (YouTube Music / SoundCloud: once ytStart below has begun)
+  setTimeout(S.svcChosenNow, 0);
+  linkSetup();   // paste / drag / copied links, spotify: links
+  if (svc === 'spotify') setTimeout(() => spwReady(), 4000);   // the Spotify web session starts in the background   // (YouTube Music / SoundCloud: once ytStart below has begun)
   // (each start shows the windows after its first, instant part: red theme, library, account)
   if (WEB[svc]) { const started = ytStart(svc); reveal(); return started; }
   window.desktop?.ytm?.('stop'); window.desktop?.sc?.('stop');
@@ -2796,10 +2823,12 @@ function searchLyrics() {
     `<span class="lyrs-gap"></span><button class="btn" data-auto title="Forget your pick for this song and use the lyrics Soranix finds by itself">Automatic lyrics</button><button class="btn" data-c>Close</button></div>` +
     `</div></div>`;
   $('#desktop').appendChild(back);
+  const active = floatDlg(back);
   const list = $('.lyrs-list', back), song = $('[data-song]', back), who = $('[data-who]', back), auto = $('[data-auto]', back);
   const close = () => { back.remove(); removeEventListener('keydown', keys, true); };
   const keys = e => {
-    e.stopPropagation();   // (the player's own keys stay out while this is open)
+    if (!active()) return;   // (another window is in front: its keys are its own)
+    e.stopPropagation();   // (the player's own keys stay out while this is the active window)
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); go(); }
     else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.querySelector('.lyrs-row')) {
@@ -2880,7 +2909,7 @@ const npArt = () => NP.cover || NP.video;
 function npMode() { return npArt() && NP.lyrics ? 'both' : npArt() ? 'cover' : 'lyrics'; }
 function npToggle(part) {
   NP[part] = !NP[part];
-  if (part === 'video' && NP.video) NP.cover = false;   // the video takes the cover's place
+  if (part === 'video') NP.cover = !NP.video;   // the video takes the cover's place; video off: the cover art comes back
   if (part === 'cover' && NP.cover) NP.video = false;
   if (!npArt() && !NP.lyrics) {
     NP.cover = NP.lyrics = true; NP.video = false; applyNpMode();
@@ -3047,6 +3076,28 @@ function setupPlaylistMenus() {
 
 /* ------------------------------------------------------------------ in-app dialogs (instead of browser pop-ups)
    winDialog resolves true/false for a question, or the list of field values (null if cancelled). */
+/* A pop-up as a normal window: it opens where it always did (in the middle of the player's
+   monitor), moves by its title bar, comes to the front when you click it and goes behind when
+   you click another window, and the rest of Soranix stays usable while it's open. Its keys
+   (Enter, Esc...) only count while it's the active window. Returns "is it active?". */
+function floatDlg(back) {
+  const dlg = $('.dlg', back);
+  const r = dlg.getBoundingClientRect(), dr = $('#desktop').getBoundingClientRect();
+  back.classList.add('dlg-float');
+  Object.assign(back.style, { left: Math.round(r.left - dr.left) + 'px', top: Math.round(r.top - dr.top) + 'px', width: '', height: '' });
+  const raise = () => { $$('.win').forEach(w => w.classList.toggle('active', w === dlg)); back.style.zIndex = ++zTop; };
+  raise();
+  back.addEventListener('pointerdown', raise, true);
+  $('.title', dlg).addEventListener('pointerdown', e => {
+    if (e.target.closest('.tbtn') || e.button !== 0) return;
+    e.preventDefault();
+    const sx = e.clientX - back.offsetLeft, sy = e.clientY - back.offsetTop;
+    const mv = ev => { back.style.left = Math.round(ev.clientX - sx) + 'px'; back.style.top = Math.round(Math.max(0, ev.clientY - sy)) + 'px'; reportShape(); };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+  return () => back.isConnected && dlg.classList.contains('active');
+}
 function winDialog({ title = 'SORANIX', message = '', fields = [], ok = 'OK', cancel = 'Cancel', danger = false, image = null, note = '', wide = false, cover = '' }) {
   return new Promise(resolve => {
     closeMenus();
@@ -3072,6 +3123,7 @@ function winDialog({ title = 'SORANIX', message = '', fields = [], ok = 'OK', ca
       `<div class="dlg-btns">${cancel ? `<button class="btn" data-c>${esc(cancel)}</button>` : ''}` +
       `<button class="btn ${danger ? 'danger' : 'yellow'}" data-ok>${esc(ok)}</button></div></div></div>`;
     $('#desktop').appendChild(back);
+    const active = floatDlg(back);
     const no = fields.length ? null : false;
     const inputs = $$('input[data-i]', back);
     let picked = null;
@@ -3096,6 +3148,7 @@ function winDialog({ title = 'SORANIX', message = '', fields = [], ok = 'OK', ca
       done(out);
     };
     const key = e => {
+      if (!active()) return;   // (another window is in front: its keys are its own)
       e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); done(no); }
       else if (e.key === 'Enter') { e.preventDefault(); submit(); }
@@ -4053,6 +4106,146 @@ function setupQueueWin() {
   if (LS.get('shown', {}).qu) { winEl('qu').classList.add('hidden'); Promise.race([S.displaysReady, sleep(1500)]).then(() => toggleQueueWin(true)); }
 }
 
+/* ------------------------------------------------------------------ equalizer
+   A real 10-band equalizer, Winamp's layout and bands (60 Hz ... 16 kHz, ±12 dB, preamp). The
+   sound itself is filtered inside the music player (eq-frame.js, put in Spotify's player frame by
+   main.js; the filter design is spotifast's: solved peaking filters that meet every slider). This
+   window only keeps the settings and sends them. Spotify for now. */
+const EQ_LBL = ['70', '180', '320', '600', '1K', '3K', '6K', '12K', '14K', '16K'];
+// Winamp's own presets, in its order, then a few more (values as spotifast ships them)
+const EQ_PRESETS = [
+  ['Classical', [0, 0, 0, 0, 0, 0, -7.2, -7.2, -7.2, -9.6]], ['Club', [0, 0, 8, 5.6, 5.6, 5.6, 3.2, 0, 0, 0]],
+  ['Dance', [9.6, 7.2, 2.4, 0, 0, -5.6, -7.2, -7.2, 0, 0]], ['Full Bass', [-8, 9.6, 9.6, 5.6, 1.6, -4, -8, -10.4, -11.2, -11.2]],
+  ['Full Bass & Treble', [7.2, 5.6, 0, -7.2, -4.8, 1.6, 8, 11.2, 12, 12]], ['Full Treble', [-9.6, -9.6, -9.6, -4, 2.4, 11.2, 12, 12, 12, 12]],
+  ['Laptop Speakers / Headphones', [4.8, 11.2, 5.6, -3.2, -2.4, 1.6, 4.8, 9.6, 12, 12]], ['Large Hall', [10.4, 10.4, 5.6, 5.6, 0, -4.8, -4.8, -4.8, 0, 0]],
+  ['Live', [-4.8, 0, 4, 5.6, 5.6, 5.6, 4, 2.4, 2.4, 2.4]], ['Party', [7.2, 7.2, 0, 0, 0, 0, 0, 0, 7.2, 7.2]],
+  ['Pop', [-1.6, 4.8, 7.2, 8, 5.6, 0, -2.4, -2.4, -1.6, -1.6]], ['Reggae', [0, 0, 0, -5.6, 0, 6.4, 6.4, 0, 0, 0]],
+  ['Rock', [8, 4.8, -5.6, -8, -3.2, 4, 8.8, 11.2, 11.2, 11.2]], ['Ska', [-2.4, -4.8, -4, 0, 4, 5.6, 8.8, 9.6, 11.2, 9.6]],
+  ['Soft', [4.8, 1.6, 0, -2.4, 0, 4, 8, 9.6, 11.2, 12]], ['Soft Rock', [4, 4, 2.4, 0, -4, -5.6, -3.2, 0, 2.4, 8.8]],
+  ['Techno', [8, 5.6, 0, -5.6, -4.8, 0, 8, 9.6, 9.6, 8.8]],
+];
+const EQ_MORE = [
+  ['Bass Booster', [8.8, 7.2, 5.6, 3.2, 0.8, 0, 0, 0, 0, 0]], ['Bass Reducer', [-8.8, -7.2, -5.6, -3.2, -0.8, 0, 0, 0, 0, 0]],
+  ['Treble Booster', [0, 0, 0, 0, 0, 0.8, 3.2, 5.6, 7.2, 8.8]], ['Vocal Booster', [-2.4, -4.8, -4.8, 1.6, 5.6, 5.6, 4, 1.6, 0, -2.4]],
+  ['Small Speakers', [-8, -6.4, -4, -1.6, 1.6, 3.2, 4.8, 5.6, 5.6, 5.6]], ['Spoken Word', [-3.2, -0.8, 0, 0.8, 4, 5.6, 4.8, 2.4, 0.8, 0]],
+  ['Loudness', [9.6, 6.4, 0, 0, -2.4, 0, -1.6, 0, 8, 1.6]], ['Night Listening', [-4.8, -3.2, -1.6, 0.8, 2.4, 3.2, 2.4, 0.8, -1.6, -3.2]],
+];
+const EQS = Object.assign({ on: false, auto: false, pre: 0, bands: Array(10).fill(0) }, LS.get('eq', {}));
+// AUTO (like Winamp's): what you set while a song plays is kept for that song and comes back when
+// it plays again; songs without their own keep your normal settings (EQS.base, what you set with
+// AUTO off or with nothing playing). The 500 newest songs are kept.
+let eqSendT = 0, eqLoading = false, eqSongKey = null;
+const eqSnap = () => ({ on: EQS.on, pre: EQS.pre, bands: EQS.bands.slice() });
+function eqSongChanged(t) {
+  if (!EQS.auto || !t?.uri || t.uri === eqSongKey) return;
+  eqSongKey = t.uri;
+  const mine = LS.get('eqSongs', {})[t.uri], use = mine || EQS.base;
+  if (!use) return;
+  eqLoading = true; Object.assign(EQS, { on: use.on, pre: use.pre, bands: use.bands.slice() }); eqChanged(); eqLoading = false;
+  if (mine) showMsg('EQ: THIS SONG\'S SETTINGS', 1500);
+}
+// saved at once, sent to the player at most every 40 ms while a slider is dragged
+function eqChanged() {
+  if (!eqLoading) {
+    if (EQS.auto && S.track?.uri) {
+      const m = LS.get('eqSongs', {}); m[S.track.uri] = { ...eqSnap(), at: Date.now() };
+      LS.set('eqSongs', Object.fromEntries(Object.entries(m).sort((a, b) => b[1].at - a[1].at).slice(0, 500)));
+      eqSongKey = S.track.uri;
+    } else EQS.base = eqSnap();
+  }
+  LS.set('eq', EQS); eqDraw();
+  if (eqSendT) return;
+  eqSendT = setTimeout(() => { eqSendT = 0; window.desktop?.setEq?.(EQS); }, 40);
+}
+const eqTop = db => Math.round((12 - db) / 24 * 52);      // a slider's thumb position for its dB
+function eqDraw() {
+  $('#eq-on').classList.toggle('on', EQS.on); $('#eq-auto').classList.toggle('on', !!EQS.auto);
+  $('#eqz-body').classList.toggle('off', !EQS.on);
+  $$('#eqz-body .vs').forEach(s => {
+    const i = +s.dataset.i, v = i < 0 ? EQS.pre : EQS.bands[i];
+    s.firstChild.style.top = eqTop(v) + 'px';
+    // Winamp colours: green when cut, yellow at 0, red when boosted
+    s.style.setProperty('--h', Math.round(60 - v * 5));
+    const name = i < 0 ? 'Preamp' : /K$/.test(EQ_LBL[i]) ? EQ_LBL[i].replace('K', ' kHz') : EQ_LBL[i] + ' Hz';
+    s.title = `${name}: ${v > 0 ? '+' : ''}${v.toFixed(1)} dB (double-click: 0, wheel: ±1)`;
+  });
+  // the curve: a smooth line through the sliders, as Winamp draws it
+  const cv = $('#eqcv'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  c.clearRect(0, 0, W, H);
+  const y = db => (H - 2) * (12 - db) / 24 + 1, pts = EQS.bands.map((v, i) => [2 + i * (W - 5) / 9, y(v)]);
+  c.fillStyle = '#9497b4';
+  for (const [x] of pts) c.fillRect(Math.round(x), 0, 1, H);
+  c.strokeStyle = EQS.on ? '#f0d020' : '#a09a60'; c.lineWidth = 1; c.beginPath();
+  for (let x = 0; x < W; x++) {
+    let k = 0; while (k < 8 && pts[k + 1][0] < x) k++;
+    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], t = Math.max(0, Math.min(1, (x - x0) / (x1 - x0))), sm = t * t * (3 - 2 * t);
+    const yy = y0 + (y1 - y0) * sm;
+    if (x) c.lineTo(x + 0.5, yy); else c.moveTo(0.5, yy);
+  }
+  c.stroke();
+}
+function eqSetBands(bands, pre) {
+  EQS.bands = bands.map(v => Math.max(-12, Math.min(12, Math.round(v * 10) / 10)));
+  if (pre != null) EQS.pre = pre;
+  eqChanged();
+}
+function eqPresetMenu(e) {
+  const mine = LS.get('eqMine', {});
+  const same = b => b.every((v, i) => Math.abs(v - EQS.bands[i]) < 0.05);
+  const item = ([n, b]) => ({ label: n, check: same(b), fn: () => { EQS.on = true; eqSetBands(b); showMsg('EQ: ' + n.toUpperCase()); } });
+  openMenu(e, [
+    item(['Flat', Array(10).fill(0)]),
+    ...EQ_PRESETS.map(item),
+    { label: 'More', sub: () => EQ_MORE.map(item) },
+    '-',
+    ...(Object.keys(mine).length ? Object.entries(mine).map(([n, b]) => item([n, b])) : [{ label: '(none of your own yet)', disabled: true }]),
+    ['Save as preset...', async () => {
+      const n = (await winPrompt('Name for these settings:', '', { title: 'SAVE PRESET', ok: 'Save' }))?.trim(); if (!n) return;
+      const m = LS.get('eqMine', {}); m[n] = EQS.bands.slice(); LS.set('eqMine', m); showMsg('EQ PRESET SAVED: ' + n.toUpperCase());
+    }],
+    { label: 'Delete one of yours', disabled: !Object.keys(mine).length, sub: () => Object.keys(mine).map(n => ({ label: n, fn: () => { const m = LS.get('eqMine', {}); delete m[n]; LS.set('eqMine', m); } })) },
+  ]);
+}
+function toggleEqWin(on = !isShown('eqz')) {
+  showWin('eqz', on);
+  if (!on) return;
+  const w = winEl('eqz');
+  if (!wasMoved('eqz')) placeFree(w); else fitOnScreen(w);
+}
+function setupEq() {
+  const body = $('#eqz-body');
+  const slider = (x, i) => {
+    const s = document.createElement('div'); s.className = 'vs' + (i < 0 ? ' pre' : ''); s.dataset.i = i; s.style.left = x + 'px';
+    s.innerHTML = '<div class="vthumb"></div>'; body.appendChild(s);
+    const l = document.createElement('span'); l.className = 'eqlbl' + (i < 0 ? ' pre' : ''); l.style.left = x + 'px'; body.appendChild(l);
+    setPx(l, i < 0 ? 'PREAMP' : EQ_LBL[i]);
+    const set = v => { v = Math.max(-12, Math.min(12, Math.round(v * 10) / 10)); if (i < 0) EQS.pre = v; else EQS.bands[i] = v; eqChanged(); };
+    s.addEventListener('pointerdown', e => {
+      e.preventDefault(); s.setPointerCapture(e.pointerId);
+      const at = ev => { const r = s.getBoundingClientRect(), z = r.height / 63; set(12 - ((ev.clientY - r.top) / z - 5.5) / 52 * 24); };
+      at(e); s.onpointermove = at;
+      s.onpointerup = () => { s.onpointermove = s.onpointerup = null; };
+    });
+    s.addEventListener('dblclick', () => set(0));
+    s.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); set((i < 0 ? EQS.pre : EQS.bands[i]) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+  };
+  slider(21, -1);
+  EQ_LBL.forEach((_, i) => slider(78 + i * 18, i));
+  $('#eq-on').onclick = () => { EQS.on = !EQS.on; eqChanged(); showMsg('EQUALIZER: ' + (EQS.on ? 'ON' : 'OFF')); };
+  $('#eq-auto').onclick = () => {
+    EQS.auto = !EQS.auto; eqSongKey = null;
+    if (EQS.auto) { EQS.base = eqSnap(); eqSongChanged(S.track); }
+    else if (EQS.base) { eqLoading = true; Object.assign(EQS, EQS.base, { bands: EQS.base.bands.slice() }); eqLoading = false; }
+    eqLoading = true; eqChanged(); eqLoading = false; showMsg(EQS.auto ? 'EQ AUTO: SETTINGS KEPT FOR EACH SONG' : 'EQ AUTO: OFF', 2000);
+  };
+  $('#eq-presets').onclick = e => eqPresetMenu(e);
+  eqDraw();
+  // the player gets the settings as soon as it starts (it keeps them for every song)
+  if (EQS.on) window.desktop?.setEq?.(EQS);
+  addEventListener('keydown', e => { if (e.altKey && e.code === 'KeyG' && !e.target.closest('input,textarea')) { e.preventDefault(); toggleEqWin(); } });
+  if (LS.get('shown', {}).eqz) { winEl('eqz').classList.add('hidden'); Promise.race([S.displaysReady, sleep(1500)]).then(() => toggleEqWin(true)); }
+}
+
 /* ------------------------------------------------------------------ Discord activity
    The Discord button (next to shuffle) shows "Listening to Spotify / YouTube Music / SoundCloud"
    on your Discord profile, like Discord's own Spotify activity: the song, artist, cover, a
@@ -4925,6 +5118,123 @@ function radioTick(changed, paused) {
   if (changed && i >= S.now.length - 3) extendRadio(S.now[i], false);
 }
 
+/* ------------------------------------------------------------------ Spotify web session
+   Like spotifast's librespot session: the heavy reads go through a hidden Spotify web player
+   (main.js, spw-preload.js) with the same internal requests Spotify's own player makes, which
+   don't count against this app's Web API limits. They're answered here in the Web API's own
+   shape, so the rest of Soranix doesn't know the difference:
+     /playlists/{id}/items   (anyone's playlist, Spotify's own too, every song)
+     /artists/{id}, /artists/{id}/albums, /albums/{id}, /albums/{id}/tracks
+     /search (songs, artists, albums, playlists)
+   Anything else, or any failure, goes to the Web API as before. It uses the Spotify sign-in
+   Soranix already has; Settings > Spotify web session turns it off. */
+const SPW = { on: LS.get('spwOn', true), ok: false, checked: 0, n: 0, fails: 0, plName: {} };
+const SPW_PATHS = /^\/(playlists\/[0-9A-Za-z]{22}\/items|artists\/[0-9A-Za-z]{22}(\/albums)?|albums\/[0-9A-Za-z]{22}(\/tracks)?|search)$/;
+async function spwReady() {
+  if (!SPW.on || YT.on || !window.desktop?.spw) return false;
+  if (SPW.asking) return SPW.asking;   // (one check at a time; the others wait for it)
+  if (Date.now() - SPW.checked < (SPW.ok ? 300000 : 60000)) return SPW.ok;
+  SPW.asking = (async () => {
+    try { const s = await window.desktop.spw('status'); SPW.ok = !!s?.signedIn; } catch { SPW.ok = false; }
+    SPW.checked = Date.now(); SPW.asking = null;
+    return SPW.ok;
+  })();
+  return SPW.asking;
+}
+function setSpw(on) {
+  SPW.on = on; LS.set('spwOn', on); SPW.checked = 0;
+  if (!on) window.desktop?.spw?.('stop'); else spwReady();
+  showMsg(on ? 'SPOTIFY WEB SESSION: ON' : 'SPOTIFY WEB SESSION: OFF (WEB API ONLY)', 2500);
+}
+const spq = (name, vars) => { SPW.n++; return window.desktop.spw('query', [name, vars]); };
+const pfId = uri => String(uri || '').split(':').pop();
+const pfImgs = src => (src || []).slice().sort((a, b) => (b.width || 0) - (a.width || 0)).map(s => ({ url: s.url, width: s.width || null, height: s.height || null }));
+const pfArtists = a => (a?.items || []).map(x => ({ type: 'artist', id: pfId(x.uri), uri: x.uri, name: x.profile?.name || '' }));
+function pfTrack(d, album) {
+  if (!d?.uri?.startsWith('spotify:track:')) return null;   // (local files and episodes: as the Web API, not songs)
+  const al = album || d.albumOfTrack;
+  return {
+    type: 'track', id: pfId(d.uri), uri: d.uri, name: d.name || '',
+    duration_ms: d.trackDuration?.totalMilliseconds ?? d.duration?.totalMilliseconds ?? 0,
+    artists: pfArtists(d.artists), explicit: d.contentRating?.label === 'EXPLICIT', is_playable: d.playability?.playable !== false,
+    track_number: d.trackNumber, disc_number: d.discNumber,
+    ...(al?.uri ? { album: { type: 'album', id: pfId(al.uri), uri: al.uri, name: al.name || '', images: pfImgs(al.coverArt?.sources) } } : {}),
+  };
+}
+const pfDate = d => d?.isoString ? d.isoString.slice(0, d.precision === 'YEAR' ? 4 : d.precision === 'MONTH' ? 7 : 10) : d?.year ? String(d.year) : '';
+const pfAlbum = a => a?.uri ? {
+  type: 'album', album_type: String(a.type || 'album').toLowerCase(), id: pfId(a.uri), uri: a.uri, name: a.name || '',
+  artists: pfArtists(a.artists), release_date: pfDate(a.date), total_tracks: a.tracks?.totalCount ?? a.tracksV2?.totalCount, images: pfImgs(a.coverArt?.sources),
+} : null;
+const pfArtist = a => a?.uri ? {
+  type: 'artist', id: pfId(a.uri), uri: a.uri, name: a.profile?.name || '', genres: [],
+  images: pfImgs(a.visuals?.avatarImage?.sources), followers: { total: a.stats?.followers ?? null },
+} : null;
+const pfPlaylist = p => p?.uri ? {
+  type: 'playlist', id: pfId(p.uri), uri: p.uri, name: p.name || '', description: p.description || '',
+  owner: { id: pfId(p.ownerV2?.data?.uri), display_name: p.ownerV2?.data?.name || '' },
+  images: pfImgs(p.images?.items?.[0]?.sources), collaborative: false, public: true,
+} : null;
+// a Web API page: items, total, and the address of the next page (the same request, further on)
+function pfPage(u, items, total, off, lim) {
+  let next = null;
+  if (off + lim < total) { const n = new URL(u); n.searchParams.set('offset', off + lim); n.searchParams.set('limit', lim); next = n.href; }
+  return { href: u.href, items, total, offset: off, limit: lim, next };
+}
+async function spwRoute(path) {
+  const u = new URL(path.startsWith('http') ? path : API + path);
+  const p = u.pathname.replace(/^\/v1/, ''), q = u.searchParams;
+  if (!SPW_PATHS.test(p) || !(await spwReady())) return null;
+  const off = Math.max(0, +q.get('offset') || 0), lim = Math.max(1, Math.min(+q.get('limit') || 20, 100));
+  const [, kind, id, sub] = /^\/(\w+)(?:\/(\w+))?(?:\/(\w+))?$/.exec(p);
+  if (kind === 'playlists') {
+    const d = (await spq('fetchPlaylist', { uri: 'spotify:playlist:' + id, offset: off, limit: lim, enableWatchFeedEntrypoint: false }))?.playlistV2;
+    if (!d?.content) throw new Error('playlist not readable');
+    SPW.plName[id] = { name: d.name || '', owner: d.ownerV2?.data?.name || '' };   // (a playlist opened from a link shows its name)
+    const items = d.content.items.map(x => { const t = pfTrack(x.itemV2?.data); return { added_at: x.addedAt?.isoString || null, is_local: !t, item: t, track: t }; });
+    return pfPage(u, items, d.content.totalCount ?? items.length, off, lim);
+  }
+  if (kind === 'artists' && !sub) {
+    const a = (await spq('queryArtistOverview', { uri: 'spotify:artist:' + id, locale: '', includePrerelease: false }))?.artistUnion;
+    const r = pfArtist(a); if (!r) throw new Error('artist not readable');
+    return r;
+  }
+  if (kind === 'artists' && sub === 'albums') {
+    const groups = (q.get('include_groups') || 'album,single,compilation').split(',');
+    const all = ['album', 'single', 'compilation'].every(g => groups.includes(g));
+    const d = (await spq('queryArtistDiscographyAll', { uri: 'spotify:artist:' + id, offset: off, limit: lim, order: 'DATE_DESC' }))?.artistUnion?.discography?.all;
+    if (!d) throw new Error('albums not readable');
+    let items = d.items.map(x => pfAlbum(x.releases?.items?.[0])).filter(Boolean);
+    if (!all) items = items.filter(a => groups.includes(a.album_type));
+    return pfPage(u, items, d.totalCount ?? items.length, off, lim);
+  }
+  if (kind === 'albums') {
+    const a = (await spq('getAlbum', { uri: 'spotify:album:' + id, locale: '', offset: sub ? off : 0, limit: sub ? lim : 50 }))?.albumUnion;
+    if (!a?.tracksV2) throw new Error('album not readable');
+    const tracks = a.tracksV2.items.map(x => { const t = pfTrack(x.track, null); if (t) delete t.album; return t; }).filter(Boolean);
+    const page = pfPage(sub ? u : new URL(API + `/albums/${id}/tracks`), tracks, a.tracksV2.totalCount ?? tracks.length, sub ? off : 0, sub ? lim : 50);
+    return sub ? page : { ...pfAlbum(a), tracks: page };
+  }
+  if (kind === 'search') {
+    const types = (q.get('type') || '').split(',');
+    if (!types.every(t => ['track', 'artist', 'album', 'playlist'].includes(t))) return null;   // (podcasts: the Web API)
+    // field filters (artist:"Name") aren't understood there: the words are searched, and the
+    // results kept to that artist
+    const raw = q.get('q') || '', who = /artist:"([^"]+)"/i.exec(raw)?.[1]?.toLowerCase();
+    const term = raw.replace(/\b\w+:"([^"]*)"/g, '$1').replace(/\b\w+:(\S+)/g, '$1').trim();
+    const s = (await spq('searchDesktop', { searchTerm: term, offset: off, limit: lim, numberOfTopResults: 5, includeAudiobooks: false, includePreReleases: false, includeLocalConcertsField: false, includeArtistHasConcertsField: false }))?.searchV2;
+    if (!s) throw new Error('search failed');
+    const byWho = list => !who ? list : list.filter(x => (x.artists || []).some(a => a.name.toLowerCase() === who) || (x.type === 'artist' && x.name.toLowerCase() === who));
+    const out = {};
+    if (types.includes('track')) out.tracks = pfPage(u, byWho((s.tracksV2?.items || []).map(x => pfTrack(x.item?.data)).filter(Boolean)), s.tracksV2?.totalCount ?? 0, off, lim);
+    if (types.includes('artist')) out.artists = pfPage(u, byWho((s.artists?.items || []).map(x => pfArtist(x.data)).filter(Boolean)), s.artists?.totalCount ?? 0, off, lim);
+    if (types.includes('album')) out.albums = pfPage(u, byWho((s.albumsV2?.items || []).map(x => pfAlbum(x.data)).filter(Boolean)), s.albumsV2?.totalCount ?? 0, off, lim);
+    if (types.includes('playlist')) out.playlists = pfPage(u, (s.playlists?.items || []).map(x => pfPlaylist(x.data)).filter(Boolean), s.playlists?.totalCount ?? 0, off, lim);
+    return out;
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ saved answers
    Some Spotify answers are kept on this PC (search results for a day, album tracklists for
    good, your top lists for a day). At most 400 are kept; the oldest go first. */
@@ -5155,6 +5465,14 @@ function toggleMute() {
   else { setVol(S.unmuteVol || 50); showMsg('VOLUME: ' + S.vol + '%', 1000); }
 }
 /* Ctrl+P: the Settings menu, opened at the main window's options button */
+/* Settings > Minimize to tray / Open when Windows starts (kept by the desktop app) */
+let TRAYS = null;
+window.desktop?.tray?.().then(r => { TRAYS = r; }).catch(() => {});
+async function setTray(change) {
+  try { TRAYS = await window.desktop.tray(change); } catch (e) { return showMsg('COULD NOT CHANGE IT: ' + e.message.toUpperCase(), 3000); }
+  if ('tray' in change) showMsg(TRAYS.tray ? 'MINIMIZE GOES TO THE TRAY' : 'MINIMIZE GOES TO THE TASKBAR', 2500);
+  if ('startup' in change) showMsg(TRAYS.startup ? 'SORANIX OPENS WHEN WINDOWS STARTS' : 'SORANIX NO LONGER OPENS WITH WINDOWS', 2500);
+}
 function openSettingsMenu() {
   const o = $('[data-cl="o"]') || $('#w-main');
   const r = o.getBoundingClientRect();

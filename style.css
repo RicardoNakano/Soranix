@@ -63,7 +63,7 @@ canvas{image-rendering:pixelated}
   box-shadow:inset 0 0 0 1px #0006,1px 1px 0 var(--hi)}
 .hslider::before{content:"";position:absolute;left:2px;right:2px;top:4px;height:3px;background:#0008}
 .vol{left:107px;width:68px;background:linear-gradient(hsl(var(--h,60) 90% 55%),hsl(var(--h,60) 85% 30%))}
-.bal{left:177px;width:38px;background:linear-gradient(hsl(var(--h,120) 80% 50%),hsl(var(--h,120) 80% 25%))}
+.bal{left:177px;width:30px;background:linear-gradient(hsl(var(--h,120) 80% 50%),hsl(var(--h,120) 80% 25%))}
 .hthumb{position:absolute;top:0;left:0;width:14px;height:11px;border:1px solid #000;
   background:linear-gradient(90deg,#d8dae6,#9a9db2);
   box-shadow:inset 1px 1px 0 #fff}
@@ -75,8 +75,9 @@ canvas{image-rendering:pixelated}
 .led-btn i{width:4px;height:4px;flex:none;background:#2a4a2a;border:1px solid #000}
 .led-btn.on i{background:#3f3;box-shadow:0 0 2px #3f3}
 .led-btn:active{background:linear-gradient(#34364a,#5b5e78)}
-#tog-eq{left:219px;top:44px;width:23px}
-#tog-pl{left:242px;top:44px;width:23px}
+#tog-eqz{left:208px;top:44px;width:19px}
+#tog-eq{left:227px;top:44px;width:19px}
+#tog-pl{left:246px;top:44px;width:19px}
 .posbar{left:16px;top:58px;width:248px;height:10px;cursor:pointer;background:#141522;
   border:1px solid #000;box-shadow:inset 1px 1px 0 #000,1px 1px 0 var(--hi)}
 .posthumb{position:absolute;top:0;left:0;width:29px;height:8px;border:1px solid #000;
@@ -304,6 +305,8 @@ input:not([type]):focus{box-shadow:inset 0 0 0 1px #0a0}
 
 /* ---------------- in-app dialogs ---------------- */
 .dlg-back{position:fixed;inset:0;z-index:100000;display:flex;align-items:safe center;justify-content:center;background:#0006;overflow:auto;padding:10px 0;box-sizing:border-box}
+/* pop-ups as normal windows (floatDlg): just the window, nothing dimmed or blocked around it */
+.dlg-back.dlg-float{position:absolute;inset:auto;display:block;width:auto;height:auto;background:none;padding:0;overflow:visible}
 .dlg{position:relative;width:340px;max-width:calc(100vw - 20px);
   background:linear-gradient(180deg,var(--panel1),var(--panel2));border:1px solid var(--lo);
   box-shadow:inset 1px 1px 0 var(--hi),0 8px 30px #000a}
@@ -731,3 +734,11 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 #lyr-off{cursor:ns-resize}
 #lyr-off.listening{animation:lyrlisten 1.6s ease-in-out infinite}
 @keyframes lyrlisten{50%{color:#8f8}}
+/* equalizer window (real 10-band EQ on the music) */
+#eq-auto{width:30px;justify-content:center}
+#eq-presets{left:217px}
+.vs.pre{left:21px}
+.vs .vthumb{pointer-events:none}
+.eq-body .eqlbl.pre{margin-left:-6px}
+.eq-body.off .vs::before{filter:grayscale(.85) brightness(.7)}
+#eqcv{background:none;border:none;box-shadow:none}

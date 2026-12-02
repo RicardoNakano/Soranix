@@ -41,6 +41,7 @@
         <span class="ind" id="ind-mono" data-px>mono</span><span class="ind" id="ind-stereo" data-px>stereo</span>
         <div class="hslider vol" id="vol" title="Volume"><div class="hthumb"></div></div>
         <div class="hslider bal" id="bal" title="Balance (look only)"><div class="hthumb"></div></div>
+        <span class="led-btn" id="tog-eqz" title="Equalizer (Alt+G)"><i></i><span data-px>EQ</span></span>
         <span class="led-btn" id="tog-eq" title="Up Next (Spotify queue)"><i></i><span data-px>UP</span></span>
         <span class="led-btn" id="tog-pl" title="Playlist"><i></i><span data-px>PL</span></span>
         <div class="posbar" id="seek" title="Seek"><div class="posthumb"></div></div>
@@ -82,6 +83,25 @@
           <span class="pb" id="upn-queue" title="Show the songs you queued yourself" data-px>QUEUE</span>
           <span class="upn-count" id="upn-count"></span>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ EQUALIZER (275 x 116, Winamp's layout) ============ -->
+  <div class="win classic hidden" id="w-eqz" data-win="eqz">
+    <div class="zoom">
+      <div class="title">
+        <span class="ridge"></span><span class="tname" data-px="SORANIX EQUALIZER">SORANIX EQUALIZER</span><span class="ridge"></span>
+        <span class="tbtn" data-act="shade" title="Shade">&#9633;</span>
+        <span class="tbtn" data-act="close" title="Close">&times;</span>
+      </div>
+      <div class="body eq-body" id="eqz-body">
+        <span class="led-btn" id="eq-on" title="Equalizer on / off"><i></i><span data-px>ON</span></span>
+        <span class="led-btn" id="eq-auto" title="Auto: remember the equalizer for each song (what you set while a song plays comes back when it plays again; other songs keep your normal settings)"><i></i><span data-px>AUTO</span></span>
+        <canvas id="eqcv" width="113" height="19" title="What the equalizer plays (the bands' combined curve)"></canvas>
+        <span class="plain-btn" id="eq-presets" title="Presets: Winamp's and your own"><span data-px>PRESETS</span></span>
+        <div class="eqguides" style="left:12px;width:14px"></div><div class="eqguides" style="left:62px;width:198px"></div>
+        <span class="db" style="top:26px" data-px>+12db</span><span class="db" style="top:52px" data-px>+0db</span><span class="db" style="top:79px" data-px>-12db</span>
       </div>
     </div>
   </div>

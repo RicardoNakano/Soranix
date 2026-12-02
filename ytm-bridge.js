@@ -253,6 +253,22 @@ if (!window.__sx) window.__sx = (() => {
       return h ? { name: txt(h.accountName), handle: txt(h.channelHandle) } : null;
     },
     async liked() { return songs(await call('browse', { browseId: 'VLLM' })); },
+    // an album or playlist from a link: its name and who made it, with its songs (one request)
+    async page(id) {
+      const j = await call('browse', { browseId: String(id) });
+      const h = walk(j, 'musicResponsiveHeaderRenderer')[0] || walk(j, 'musicDetailHeaderRenderer')[0] || walk(j, 'musicEditablePlaylistDetailHeaderRenderer')[0] || {};
+      return { title: txt(h.title), sub: txt(h.straplineTextOne) || txt(h.subtitle), songs: songs(j) };
+    },
+    // one song or video by its id (a pasted / copied link): the same request the queue uses
+    async song(id) {
+      const p = walk(await call('music/get_queue', { videoIds: [String(id)] }), 'playlistPanelVideoRenderer')[0];
+      if (!p) return null;
+      const by = p.longBylineText?.runs || [], thumbs = p.thumbnail?.thumbnails || [];
+      const who = by.filter(x => /ARTIST|USER_CHANNEL|PODCAST/.test(pageType(x))).map(x => x.text);
+      return { videoId: p.videoId || String(id), type: p.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || '',
+        title: txt(p.title), artists: who.length ? who : [txt(p.shortBylineText)].filter(Boolean), album: by.find(x => /ALBUM/.test(pageType(x)))?.text || '',
+        dur: toMs(txt(p.lengthText)), img: thumbs[0]?.url || '', imgLarge: big(thumbs.at(-1)?.url) };
+    },
     async playlists() {
       const j = await call('browse', { browseId: 'FEmusic_liked_playlists' });
       return walk(j, 'musicTwoRowItemRenderer').map(r => {

@@ -39,6 +39,10 @@ contextBridge.exposeInMainWorld('desktop', {
   // Settings > Hardware acceleration (get / set auto|on|off / restart), and its news (auto-off)
   gpu: (fn, arg) => ipcRenderer.invoke('gpu', fn || 'get', arg),
   onGpu: cb => ipcRenderer.on('gpu-event', (_e, m) => cb(m)),
+  // Spotify web session (hidden web player): status / show / hide / reload / stop / query(name, vars)
+  spw: (fn, args) => ipcRenderer.invoke('spw', fn, args || []),
+  // Equalizer: { on, pre, bands[10] } in dB (-12..12), applied inside the music player's frame
+  setEq: s => ipcRenderer.invoke('eq', s),
   // YouTube Music mode: lyrics from Limusic's lyrics service, by video id
   limusicLyrics: id => ipcRenderer.invoke('limusic-lyrics', id),
   // Smart lyrics: NetEase Cloud Music's free lyrics (search by words / the LRC of one song)
@@ -47,6 +51,16 @@ contextBridge.exposeInMainWorld('desktop', {
   globalKeys: on => ipcRenderer.invoke('global-keys', !!on),
   // the buttons under the taskbar preview (prev / play / pause / stop / next)
   onThumbCmd: cb => ipcRenderer.on('thumb-cmd', (_e, cmd) => cb(cmd)),
+  // Settings > Minimize to tray / Open when Windows starts: tray({ tray, startup }) -> { tray, startup }
+  tray: change => ipcRenderer.invoke('tray', change || null),
+  // Links: follow a short link, the link Soranix was started with, watch the clipboard for copied
+  // music links (and their notification), send spotify: links to Soranix (on / off)
+  resolveLink: url => ipcRenderer.invoke('resolve-link', url),
+  startLink: () => ipcRenderer.invoke('start-link'),
+  linkWatch: on => ipcRenderer.invoke('link-watch', !!on),
+  linkNotify: (title, body, text) => ipcRenderer.invoke('link-notify', title, body, text),
+  spotifyLinks: on => ipcRenderer.invoke('spotify-links', !!on),
+  onLink: cb => ipcRenderer.on('link-event', (_e, m) => cb(m)),
   // updates from GitHub releases: told when one is available, installed only when asked
   appVersion: () => ipcRenderer.invoke('app-version'),
   onUpdate: cb => ipcRenderer.on('update', (_e, m) => cb(m)),

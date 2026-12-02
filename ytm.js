@@ -20,7 +20,16 @@ const hexHsl = hex => {
   return [h, d ? d / (1 - Math.abs(2 * l - 1)) : 0, l];
 };
 for (const w of Object.values(WEB)) if (w.color) { const [h, s, l] = hexHsl(w.color); Object.assign(w, { hue: h, lf: l / 0.6, snapS: s, snapL: l }); }
+// the volume bar's colour follows the level, as in Spotify mode (green to red): YouTube Music red
+// to pink at max, SoundCloud orange to yellow at max
+WEB.ytm.volFrom = 360; WEB.ytm.volTo = 320;
+WEB.sc.volFrom = WEB.sc.hue; WEB.sc.volTo = 55;
 const W = () => WEB[YT.svc];
+function ytVolHue(v) {
+  if (!YT.on || !W()) return null;
+  const w = W(), t = Math.max(0, Math.min(100, v)) / 100;
+  return Math.round(((w.volFrom + (w.volTo - w.volFrom) * t) % 360 + 360) % 360);
+}
 // (errors arrive as "Error invoking remote method 'sc': Error: ...": only the message itself is kept)
 /* ---------- SoundCloud's player (like Aurora): SoundCloud's own stream links, played here ----------
    main.js asks SoundCloud's web API for the song's stream (a plain file, or HLS, which hls.js plays);
@@ -31,10 +40,17 @@ function scAudio() {
   if (SCP.a) return SCP.a;
   const a = SCP.a = new Audio();
   a.preload = 'auto';
+  // asked as a cross-site read (SoundCloud's servers allow it), so the equalizer can work on the
+  // sound: without it the browser hands Web Audio only silence for another site's media
+  a.crossOrigin = 'anonymous';
   a.addEventListener('ended', () => { SCP.ended = true; });
   a.addEventListener('playing', () => { SCP.ended = false; });
   // a stream that fails counts as finished, so the next song plays
-  a.addEventListener('error', () => { SCP.err = a.error?.message || 'stream failed'; SCP.ended = true; });
+  a.addEventListener('error', () => {
+    // a server that refuses the cross-site read: played again the plain way (it plays, without the equalizer)
+    if (a.crossOrigin && !SCP.hls && a.src) { const at = a.currentTime, src = a.src; a.crossOrigin = null; a.src = src; a.currentTime = at; a.play().catch(() => {}); return; }
+    SCP.err = a.error?.message || 'stream failed'; SCP.ended = true;
+  });
   return a;
 }
 const loadHlsJs = () => window.Hls ? Promise.resolve() : new Promise((ok, no) => {
@@ -66,6 +82,7 @@ const SC_LOCAL = {
     SCP.cued = null;
     SCP.hls?.destroy(); SCP.hls = null;
     SCP.id = String(id); SCP.meta = s.track; SCP.ended = false; SCP.err = '';
+    a.crossOrigin = 'anonymous'; // (each song asks for the cross-site read again)
     if (s.hls && !a.canPlayType('application/vnd.apple.mpegurl')) {
       await loadHlsJs();
       if (!window.Hls?.isSupported()) throw new Error('this computer cannot play SoundCloud streams');
@@ -83,7 +100,7 @@ const SC_LOCAL = {
   async cue(id) { try { SCP.cued = { id: String(id), at: Date.now(), s: await scApi('stream', String(id)) }; } catch {} return true; },
 };
 // the SoundCloud window: only for signing in and the human check
-const SC_WINDOW = new Set(['signin', 'verify', 'logout', 'show', 'hide', 'stop']);
+const SC_WINDOW = new Set(['signin', 'verify', 'logout', 'show', 'hide', 'stop', 'warm']);
 const scRoute = (fn, args) => (fn in SC_LOCAL ? Promise.resolve().then(() => SC_LOCAL[fn](...args))
   : SC_WINDOW.has(fn) ? window.desktop.sc(fn, args) : window.desktop.scapi(fn, args));
 const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : window.desktop.ytm(fn, args))
@@ -269,8 +286,10 @@ function redTheme() {
   for (const sh of document.styleSheets) { try { scan(sh.cssRules); } catch {} }
   // drawn or coloured by code (time digits, mini visualizer, the volume slider's colour, the logo)
   css.push(`body.${CLS} #timecv,body.${CLS} #viscv{filter:hue-rotate(${HUE - 120}deg) saturate(1.1)${LF < 1 ? ` brightness(${LF.toFixed(2)})` : ''}}`);
-  // volume and balance: a plain line in the service's colour (in Spotify mode their colour follows the level)
-  css.push(`body.${CLS} .hslider.vol::before,body.${CLS} .hslider.bal::before{background:linear-gradient(hsl(${HUE},100%,68%),hsl(${HUE},78%,42%))!important}`);
+  // balance: a plain line in the service's colour; volume: its colour follows the level (ytVolHue)
+  css.push(`body.${CLS} .hslider.bal::before{background:linear-gradient(hsl(${HUE},100%,68%),hsl(${HUE},78%,42%))!important}`);
+  css.push(`body.${CLS} .hslider.vol::before{background:linear-gradient(hsl(var(--sh,${Math.round(HUE)}),100%,68%),hsl(var(--sh,${Math.round(HUE)}),78%,42%))!important}`);
+  const vh = ytVolHue(S.vol); if (vh != null) $('#vol').style.setProperty('--sh', vh);
   const st = document.createElement('style'); st.id = 'svc-red'; st.textContent = css.join('\n');
   document.head.appendChild(st);
   redLogo();
@@ -588,7 +607,8 @@ function ytMenuItems(items) {
   const out = [];
   for (const it of items) {
     const label = Array.isArray(it) ? it[0] : it?.label;
-    if (it !== '-' && label && SPOTIFY_ONLY.test(label)) continue;
+    // (items made for every service, or for this one, are marked web and always stay)
+    if (it !== '-' && label && !it.web && SPOTIFY_ONLY.test(label)) continue;
     if (it === '-' && (!out.length || out.at(-1) === '-')) continue;
     out.push(it);
   }
@@ -600,8 +620,10 @@ function ytMenuItems(items) {
 function ytTreeHead() {
   $('#treehead').innerHTML =
     `<div class="th-top"><span class="th-title">${W().name}</span>` +
-    `<button class="btn sm th-plus" id="th-refresh" title="Load your playlists again">⟳</button></div>`;
+    `<button class="btn sm th-plus" id="th-refresh" title="Load your playlists again">⟳</button>` +
+    (YT.svc === 'sc' ? `<button class="btn sm th-plus" id="th-new" title="New SoundCloud playlist">+</button>` : '') + `</div>`;
   $('#th-refresh').onclick = () => ytLoadPlaylists(true);
+  if ($('#th-new')) $('#th-new').onclick = () => scNewPlaylist([]);
 }
 function ytRenderTree() {
   const nodes = [
@@ -711,9 +733,9 @@ const subParts = sub => String(sub || '').split(' \u2022 ').map(s => s.trim()).f
 function ytItem(it) {
   if (it.kind === 'track') return ytRow(it);
   const parts = subParts(it.sub), year = (it.sub.match(/\b(19|20)\d\d\b/) || [''])[0];
-  if (it.type === 'album') return { type: 'album', uri: YT.svc + '-album:' + it.id, id: it.id, name: it.name, artist: parts.find(p => p !== year) || '', year, count: '', img: it.img, imgLarge: it.imgLarge };
+  if (it.type === 'album') return { type: 'album', uri: YT.svc + '-album:' + it.id, id: it.id, name: it.name, artist: parts.find(p => p !== year) || '', year, count: '', img: it.img, imgLarge: it.imgLarge, num: it.num, ownerId: it.ownerId, link: it.link };
   if (it.type === 'artist') return { type: 'artist', uri: YT.svc + '-artist:' + it.id, id: it.id, name: it.name, genres: parts.join(' \u2022 '), img: it.img };
-  return { type: 'playlist', uri: YT.svc + '-pl:' + it.id, id: it.id, name: it.name, owner: parts[0] || '', count: parts.slice(1).join(' \u2022 '), img: it.img };
+  return { type: 'playlist', uri: YT.svc + '-pl:' + it.id, id: it.id, name: it.name, owner: parts[0] || '', count: parts.slice(1).join(' \u2022 '), img: it.img, num: it.num, ownerId: it.ownerId, link: it.link };
 }
 async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
   q = String(q || '').trim(); if (!q) return;
@@ -800,7 +822,10 @@ async function ytLoadPlaylists(fresh) {
   try {
     // the refresh button: your lists are asked for again (playlist list now, the others when opened)
     if (fresh) await ytForgetLists();
-    YT.playlists = await ytCached('playlists', YT_KEEP.list, () => ytCall('playlists'), fresh);
+    // (SoundCloud: kept 2 minutes, so playlists you make or like on SoundCloud's site or app show
+    // up soon; one small request)
+    YT.playlists = await ytCached('playlists', YT.svc === 'sc' ? 120000 : YT_KEEP.list, () => ytCall('playlists'), fresh);
+    YT.plAt = Date.now();
     if (fresh) showMsg('PLAYLISTS LOADED', 1500);
   }
   catch (e) { libStatus('Could not load your YouTube Music playlists: ' + e.message); }
@@ -925,12 +950,22 @@ function webSongMenuItems(tracks, src) {
   const mine = tracks.filter(t => svcOfRow(t) === W().row && t.id);
   if (!mine.length) return [];
   const sc = YT.svc === 'sc', inLiked = src?.from === 'lib' && L.view?.node === 'ytliked';
+  const own = sc && src?.from === 'lib' ? scOpenOwn() : null;
   return [
+    ...(own ? [
+      { label: 'Remove from this playlist', fn: () => scRemoveSongs(own, mine) },
+      { label: 'Move', sub: () => [
+        { label: 'Up', fn: () => scMoveSongs(own, mine, 'up') }, { label: 'Down', fn: () => scMoveSongs(own, mine, 'down') },
+        { label: 'To the top', fn: () => scMoveSongs(own, mine, 'top') }, { label: 'To the bottom', fn: () => scMoveSongs(own, mine, 'bottom') }] },
+      '-'] : []),
     inLiked
       ? { label: sc ? 'Remove from Likes' : 'Remove from Liked music', key: 'L', disabled: !YT.signedIn, fn: () => webLike(mine, false) }
       : { label: sc ? 'Like on SoundCloud' : 'Save to Liked music', key: 'L', disabled: !YT.signedIn, fn: () => webLike(mine, true) },
-    { label: `Add to ${W().name} playlist`, key: 'P', disabled: !YT.signedIn || !YT.playlists.length,
-      sub: () => YT.playlists.map(p => ({ label: p.name, fn: () => webAddToPlaylist(mine, p) })) },
+    { label: `Add to ${W().name} playlist`, key: 'P', disabled: !YT.signedIn || (!YT.playlists.length && !sc),
+      sub: () => [
+        ...(sc ? [{ label: 'New playlist...', fn: () => scNewPlaylist(mine) }, ...(YT.playlists.some(p => p.own) ? ['-'] : [])] : []),
+        ...YT.playlists.filter(p => !sc || p.own).map(p => ({ label: p.name, fn: () => webAddToPlaylist(mine, p) })),
+      ] },
   ];
 }
 async function webLike(tracks, on) {
@@ -962,9 +997,134 @@ async function webItemSongs(r) {
     .map(ytRow).filter(Boolean);
 }
 function webItemLink(r) {
+  if (r.link) return r.link;   // (SoundCloud gives every item its page, its own mixes too)
   if (YT.svc === 'sc') return String(r.id).startsWith('urn:') ? '' : 'https://soundcloud.com' + r.id;
   return r.type === 'playlist' ? 'https://music.youtube.com/playlist?list=' + r.id : 'https://music.youtube.com/browse/' + r.id;
 }
+/* SoundCloud: make a playlist, and like / unlike someone's playlist or album; the library list is
+   asked again right after, so it shows there at once */
+/* ---------- your own SoundCloud playlists: full control ----------
+   Rename and description, public / private, delete; in the playlist: remove songs and move them.
+   Each change goes to SoundCloud (from its own page, like every change) and shows here at once. */
+const scKeepList = () => DB.set('sc:playlists', { at: Date.now(), v: YT.playlists });
+function scOwnItems(p) {
+  const priv = p.sharing === 'private';
+  return ['-',
+    { label: 'Edit details (name, description)...', web: true, fn: () => scEditPlaylist(p) },
+    { label: priv ? 'Make public' : 'Make private', web: true, fn: () => scSetSharing(p, priv ? 'public' : 'private') },
+    { label: 'Delete playlist...', web: true, fn: () => scDeletePlaylist(p) }];
+}
+async function scEditPlaylist(p) {
+  const r = await winDialog({ title: 'EDIT SOUNDCLOUD PLAYLIST', ok: 'Save', wide: true, fields: [
+    { label: 'Name', value: p.name, required: true },
+    { label: 'Description', value: p.description || '', placeholder: 'Add an optional description' }] });
+  if (!r) return;
+  const [title, description] = r;
+  if (title === p.name && description === (p.description || '')) return;
+  try {
+    await ytCall('editPlaylist', p.id, { title, description });
+    Object.assign(p, { name: title, description });
+    YT.playlists = YT.playlists.map(x => (x.id === p.id ? { ...x, name: title, description } : x)); scKeepList(); ytRenderTree();
+    if (L.view?.node === 'ytpl:' + p.id) { L.view.title = title; renderView(); }
+    showMsg('PLAYLIST UPDATED', 2000);
+  } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+async function scSetSharing(p, sharing) {
+  try {
+    await ytCall('editPlaylist', p.id, { sharing });
+    YT.playlists = YT.playlists.map(x => (x.id === p.id ? { ...x, sharing } : x)); scKeepList();
+    showMsg(sharing === 'public' ? 'PLAYLIST IS NOW PUBLIC' : 'PLAYLIST IS NOW PRIVATE', 2000);
+  } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+async function scDeletePlaylist(p) {
+  if (!await winConfirm(`Delete "${p.name}" from SoundCloud?\n\nThis can't be undone: SoundCloud has no way to bring a deleted playlist back.`, { title: 'DELETE PLAYLIST', ok: 'Delete', danger: true })) return;
+  try {
+    await ytCall('deletePlaylist', p.id);
+    YT.playlists = YT.playlists.filter(x => x.id !== p.id); scKeepList(); DB.del('sc:pl:' + p.id); ytRenderTree();
+    if (L.view?.node === 'ytpl:' + p.id) ytOpenNode('ytliked');
+    showMsg('DELETED: ' + p.name.toUpperCase(), 2500);
+  } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+// songs in the open playlist (if it's yours): remove, move
+const scOpenOwn = () => { const n = L.view?.node || ''; return YT.svc === 'sc' && n.startsWith('ytpl:') ? YT.playlists.find(p => 'ytpl:' + p.id === n && p.own) : null; };
+async function scRemoveSongs(p, tracks) {
+  try {
+    const ids = tracks.map(t => t.id), gone = new Set(ids);
+    await ytCall('removeFromPlaylist', p.id, ids);
+    L.view.rows = L.view.rows.filter(r => !gone.has(r.id)); if (L.view.all) L.view.all = L.view.all.filter(r => !gone.has(r.id));
+    L.sel.clear(); renderView(); DB.del('sc:pl:' + p.id);
+    showMsg(`REMOVED ${songs(ids.length).toUpperCase()} FROM ${p.name.toUpperCase()}`, 2500);
+  } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+async function scMoveSongs(p, tracks, where) {
+  try {
+    const order = await ytCall('moveInPlaylist', p.id, tracks.map(t => t.id), where);
+    const byId = new Map(L.view.rows.map(r => [r.id, r]));
+    L.view.rows = order.map(id => byId.get(id)).filter(Boolean); L.view.all = null;
+    const pick = new Set(tracks.map(t => t.id));
+    L.sel = new Set(L.view.rows.map((r, i) => (pick.has(r.id) ? i : -1)).filter(i => i >= 0));
+    renderView(); DB.del('sc:pl:' + p.id);
+  } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+/* a song's own page, on whichever service it's from (for Copy link) */
+async function songLinkOf(r) {
+  if (!r) return '';
+  const s = svcOfRow(r), id = r.id || String(r.uri || '').split(':').pop();
+  if (s === 'yt') return 'https://music.youtube.com/watch?v=' + id;
+  if (s === 'sc') return r.url ? 'https://soundcloud.com' + r.url : await scApi('trackLink', id);
+  const [, type, sid] = String(r.uri || '').split(':');
+  if (type === 'local') return '';
+  return `https://open.spotify.com/${type === 'episode' ? 'episode' : 'track'}/${sid || id}`;
+}
+async function copySongLinks(tracks) {
+  try {
+    const links = (await Promise.all(tracks.map(t => songLinkOf(t).catch(() => '')))).filter(Boolean);
+    if (!links.length) return showMsg('NO LINK FOR THIS', 2000);
+    copyText(links.join('\n'), links.length > 1 ? links.length + ' LINKS' : 'LINK');
+  } catch (e) { showMsg('COULD NOT GET THE LINK', 2500); }
+}
+async function scNewPlaylist(tracks) {
+  if (!YT.signedIn) return showMsg('SIGN IN TO SOUNDCLOUD FIRST (LIBRARY)', 3000);
+  const name = await winPrompt('Name for the new SoundCloud playlist:', 'My Soranix playlist', { title: 'NEW SOUNDCLOUD PLAYLIST', ok: 'Create' });
+  if (!name) return;
+  try {
+    const p = await ytCall('newPlaylist', name, tracks.map(t => t.id));
+    showMsg(`CREATED ${name.toUpperCase()}` + (tracks.length ? ` WITH ${songs(tracks.length).toUpperCase()}` : ''), 2500);
+    await ytLoadPlaylists(true);
+    const mine = YT.playlists.find(x => x.id === p.id); if (mine) ytOpenItem({ ...p, type: 'playlist' });
+  } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+async function scLikePlaylist(r, on) {
+  // shown in your library at once; SoundCloud is told in the background (undone if it refuses)
+  const before = YT.playlists.slice();
+  const keep = () => DB.set('sc:playlists', { at: Date.now(), v: YT.playlists });
+  YT.playlists = on ? [{ id: r.id, name: r.name, sub: [r.type === 'album' ? 'Album' : 'Playlist', r.owner || ''].filter(Boolean).join(' \u2022 '), img: r.img, own: false }, ...YT.playlists.filter(p => p.id !== r.id)]
+    : YT.playlists.filter(p => p.id !== r.id);
+  ytRenderTree(); keep();
+  showMsg(on ? `LIKED ${r.name.toUpperCase()}` : `REMOVED ${r.name.toUpperCase()} FROM YOUR LIBRARY`, 2500);
+  try { await ytCall('likePlaylist', r.id, on, r.num, r.ownerId); }
+  catch (e) { YT.playlists = before; ytRenderTree(); keep(); showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
+}
+function scLikeItems(r) {
+  if (YT.svc !== 'sc' || !YT.signedIn || !['playlist', 'album'].includes(r.type) || String(r.id).startsWith('urn:')) return [];
+  const have = YT.playlists.find(p => p.id === r.id);
+  if (have?.own) return scOwnItems(have);
+  return ['-', have ? { label: 'Unlike on SoundCloud (remove from library)', fn: () => scLikePlaylist(r, false) }
+    : { label: 'Like on SoundCloud (save to library)', key: 'L', fn: () => scLikePlaylist(r, true) }];
+}
+// right-click on a playlist in the library list (SoundCloud): open, play, unlike
+let scWarmAt = 0;
+addEventListener('contextmenu', e => {
+  if (YT.on && YT.svc === 'sc' && YT.signedIn && Date.now() - scWarmAt > 60000) { scWarmAt = Date.now(); ytCall('warm').catch(() => {}); }
+  const n = e.target.closest?.('#tree .node[data-id^="ytpl:"]'); if (!n || !YT.on) return;
+  const p = YT.playlists.find(x => 'ytpl:' + x.id === n.dataset.id); if (!p) return;
+  e.preventDefault();
+  openMenu(e, webContainerMenu({ ...p, type: /^Album/.test(p.sub || '') ? 'album' : 'playlist' }));
+});
+// coming back to Soranix: your playlist list is asked again if it's older than 2 minutes
+addEventListener('focus', () => {
+  if (YT.on && YT.svc === 'sc' && YT.signedIn && Date.now() - (YT.plAt || 0) > 120000) ytLoadPlaylists();
+});
 function webContainerMenu(r) {
   const withSongs = fn => async () => {
     libStatus(`Loading ${r.name}...`);
@@ -978,7 +1138,194 @@ function webContainerMenu(r) {
     { label: 'Add to queue', key: 'Q', fn: withSongs(t => addToQueue(t)) },
     { label: 'Add to Soranix playlist', key: 'E', fn: withSongs(t => { const n = plAdd(t, false); showMsg(`ADDED ${songs(n).toUpperCase()} TO PLAYLIST`); }) },
     r.type === 'artist' && { label: 'Artist info (Wikipedia)', fn: () => openWebArtist({ name: r.name, img: r.imgLarge || r.img, id: r.id }) },
+    ...scLikeItems(r),
     link && '-',
     link && { label: `Copy ${W().name} link`, fn: () => copyText(link, 'LINK') },
   ].filter(Boolean);
+}
+
+
+/* ---------- Links: play a Spotify / YouTube Music / SoundCloud link in Soranix ----------
+   Paste one (Ctrl+V anywhere, or in the search box), drag one onto Soranix, click the
+   notification of a link you copied somewhere else, or (Settings > Links) open spotify: links.
+   A link from the other service switches over first, then plays. Spotify songs are one small
+   request (kept); albums, playlists and artists open like the library does. */
+const LINK_RE = /(?:https?:\/\/)?(?:open\.spotify\.com|spotify\.link|spotify\.app\.link|(?:music\.|www\.|m\.)?youtube\.com|youtu\.be|(?:m\.|on\.|www\.)?soundcloud\.com)\/[^\s<>"']+|spotify:(?:user:[^:\s]+:)?(?:track|album|playlist|artist|episode|show):[0-9A-Za-z]{22}/i;
+const LINK_KIND = { song: 'song', track: 'song', episode: 'episode', album: 'album', playlist: 'playlist', artist: 'artist', show: 'podcast', short: 'link' };
+const SC_NOT_USER = /^(discover|search|you|stream|feed|charts|upload|settings|messages|notifications|signin|pages|jobs|imprint|terms-of-use|mobile|tags|stations|people|popular|logout|connect|creators|artists|pro|go|apps)$/i;
+function parseMusicLink(text) {
+  const m = String(text || '').match(LINK_RE); if (!m) return null;
+  let s = m[0].replace(/[).,!]+$/, '');
+  if (/^spotify:/i.test(s)) { const p = s.split(':'); return { svc: 'sp', kind: p.at(-2), id: p.at(-1), raw: s }; }
+  if (!/^https?:/i.test(s)) s = 'https://' + s;
+  let u; try { u = new URL(s); } catch { return null; }
+  const h = u.hostname.toLowerCase().replace(/^(www|m)\./, ''), seg = u.pathname.split('/').filter(Boolean);
+  if (h === 'open.spotify.com') {
+    if (/^intl-/i.test(seg[0])) seg.shift();
+    if (seg[0] === 'embed') seg.shift();
+    if (seg[0] === 'user' && seg[2] === 'playlist') seg.splice(0, 2);
+    return /^(track|album|playlist|artist|episode|show)$/.test(seg[0]) && /^[0-9A-Za-z]{22}$/.test(seg[1] || '') ? { svc: 'sp', kind: seg[0], id: seg[1], raw: s } : null;
+  }
+  if (/^spotify(\.app)?\.link$/.test(h)) return { svc: 'sp', kind: 'short', url: u.href, raw: s };
+  if (h === 'on.soundcloud.com') return { svc: 'sc', kind: 'short', url: u.href, raw: s };
+  if (h === 'youtu.be') return /^[\w-]{6,}$/.test(seg[0] || '') ? { svc: 'yt', kind: 'song', id: seg[0], raw: s } : null;
+  if (/(^|\.)youtube\.com$/.test(h)) {
+    const v = u.searchParams.get('v'), list = u.searchParams.get('list');
+    if (list && !/^(RD|LM$)/.test(list) && (seg[0] === 'playlist' || !v)) return { svc: 'yt', kind: 'playlist', id: list, raw: s };
+    if (v) return { svc: 'yt', kind: 'song', id: v, raw: s };
+    if (seg[0] === 'shorts' && seg[1]) return { svc: 'yt', kind: 'song', id: seg[1], raw: s };
+    const b = seg[0] === 'browse' || seg[0] === 'channel' ? seg[1] || '' : '';
+    const kind = /^MPRE/.test(b) ? 'album' : /^UC/.test(b) ? 'artist' : /^VL/.test(b) ? 'playlist' : '';
+    return kind ? { svc: 'yt', kind, id: b.replace(/^VL/, ''), raw: s } : null;
+  }
+  if (h === 'soundcloud.com') {
+    if (!seg.length || SC_NOT_USER.test(seg[0])) return null;
+    const kind = seg[1] === 'sets' && seg[2] ? 'playlist' : seg.length === 1 || /^(tracks|likes|reposts|albums|sets|popular-tracks|following|followers|spotlight)$/.test(seg[1]) ? 'artist' : 'song';
+    return { svc: 'sc', kind, url: 'https://soundcloud.com/' + seg.slice(0, kind === 'artist' ? 1 : 3).join('/'), raw: s };
+  }
+  return null;
+}
+const linkWhat = lk => `${SVC_NAME[ROW_SVC[lk.svc]]} ${LINK_KIND[lk.kind] || 'link'}`;
+// a list opened by a link: wait for its songs, then play them from the top
+async function linkPlayView(open) {
+  await open();
+  const v = L.view;
+  for (let i = 0; i < 100 && v?.loading; i++) await sleep(150);
+  if (!v || L.view !== v) return;
+  const rows = v.rows.filter(r => r.type === 'track');
+  if (!rows.length) return showMsg('NOTHING TO PLAY IN THIS LINK', 2500);
+  playList(rows, 0);
+}
+let LINK_BUSY = false;
+async function playLink(lk) {
+  if (typeof lk === 'string') lk = parseMusicLink(lk);
+  if (!lk) return false;
+  if (LINK_BUSY) return true;
+  LINK_BUSY = true;
+  try {
+    if (lk.kind === 'short') {
+      showMsg('OPENING LINK...', 1500);
+      const to = parseMusicLink(await window.desktop.resolveLink(lk.url));
+      if (!to || to.kind === 'short') throw new Error("couldn't open that link");
+      lk = to;
+    }
+    // a link from the other service: switch over, then it plays there
+    if (lk.svc !== curRow()) {
+      LS.set('linkResume', { lk, at: Date.now() });
+      showMsg(`${linkWhat(lk).toUpperCase()} - SWITCHING TO ${SVC_NAME[ROW_SVC[lk.svc]].toUpperCase()}...`, 3000);
+      try { S.player?.pause?.(); } catch {}
+      setTimeout(() => switchService(ROW_SVC[lk.svc]), 30);
+      return true;
+    }
+    showMsg('PLAYING ' + linkWhat(lk).toUpperCase(), 2000);
+    if (lk.svc === 'sp') {
+      for (let i = 0; i < 60 && !ready(); i++) await sleep(250);
+      if (!ready()) throw new Error('Spotify is not ready yet');
+      const uri = `spotify:${lk.kind}:${lk.id}`;
+      if (lk.kind === 'track') {
+        // one small request per song, kept for good (a song's details never change)
+        const c = await DB.get('link:' + uri);
+        const t = c?.v || mapTrack(await api('/tracks/' + lk.id));
+        if (!t) throw new Error("Spotify doesn't play this song");
+        if (!c) DB.set('link:' + uri, { at: Date.now(), v: t });
+        return playList([t], 0);
+      }
+      if (lk.kind === 'episode' || lk.kind === 'show') return playBody(lk.kind === 'episode' ? { uris: [uri] } : { context_uri: uri });
+      if (lk.kind === 'album') { const a = mapAlbum(await api('/albums/' + lk.id)); return linkPlayView(() => openAlbum(a, 'search')); }
+      if (lk.kind === 'artist') {
+        const a = mapArtist(await api('/artists/' + lk.id));
+        openArtist(a, 'search');
+        return playBody({ context_uri: uri });   // (Spotify plays the artist's top songs)
+      }
+      if (lk.kind === 'playlist') {
+        const p = plById(lk.id) || { type: 'playlist', id: lk.id, uri, name: 'Playlist', owner: '' };
+        return linkPlayView(async () => {
+          await openPlaylist(p);
+          const v = L.view;
+          for (let i = 0; i < 100 && v?.loading; i++) await sleep(150);
+          const n = SPW.plName?.[lk.id];
+          if (n?.name && L.view === v && v.title === 'Playlist') { v.title = n.name; v.sub = 'by ' + (n.owner || 'someone else'); renderView(); }
+        });
+      }
+      return;
+    }
+    if (lk.svc === 'yt') {
+      if (lk.kind === 'song') {
+        const s = await ytCached('song:' + lk.id, YT_KEEP.lookup, () => ytCall('song', lk.id)).catch(() => null);
+        return playList([ytRow(s || { videoId: lk.id, title: 'YouTube Music', artists: [], dur: 0 })], 0);
+      }
+      if (lk.kind === 'artist') return linkPlayView(async () => {
+        await ytOpenItem({ type: 'artist', id: lk.id, name: 'Artist' }, true);
+        const v = L.view, a = v?.rows?.[0];
+        if (a?.artist) { v.title = a.artist.split(', ')[0]; renderView(); }
+      });
+      // an album or playlist: its page, with its name (one request, kept like the library's)
+      const pg = await ytCached('page:' + lk.id, YT_KEEP.list, () => ytCall('page', (lk.kind === 'playlist' ? 'VL' : '') + lk.id));
+      const name = pg.title || (lk.kind === 'album' ? 'Album' : 'Playlist');
+      return linkPlayView(() => ytList({ node: 'ytsearch', title: name, sub: pg.sub || W().name }, async () =>
+        lk.kind === 'album' ? pg.songs.map(s => ({ ...s, album: s.album || name })) : pg.songs, { localTabs: lk.kind === 'playlist' }));
+    }
+    if (lk.svc === 'sc') {
+      const r = await ytCached('link:' + lk.url, YT_KEEP.list, () => scApi('link', lk.url));
+      return linkPlayView(() => ytList({ node: 'ytsearch', title: r.title || 'SoundCloud', sub: r.sub || '', img: r.img }, async () => r.songs));
+    }
+  } catch (e) { showMsg('LINK: ' + String(e.message || e).toUpperCase(), 4000); }
+  finally { LINK_BUSY = false; }
+  return true;
+}
+// after switching service for a link, or Soranix started by a spotify: link: play it now
+async function linkResume() {
+  const r = LS.get('linkResume');
+  if (r) { LS.del('linkResume'); if (Date.now() - r.at < 60000) return setTimeout(() => playLink(r.lk), 300); }
+  const l = await window.desktop?.startLink?.().catch(() => '');
+  if (l) setTimeout(() => playLink(l), 300);
+}
+// Settings > Links
+const linkCopyOn = () => LS.get('linkCopy', true);
+function setLinkCopy(on) {
+  LS.set('linkCopy', on); window.desktop?.linkWatch?.(on);
+  showMsg(on ? 'COPIED MUSIC LINKS: ASK TO PLAY' : 'COPIED MUSIC LINKS: IGNORED', 2500);
+}
+async function setSpotifyLinks(on) {
+  const r = await window.desktop.spotifyLinks(on).catch(e => ({ on: false, error: e.message }));
+  LS.set('spLinks', !!r.on);
+  if (on && !r.on) return winAlert('Soranix could not take spotify: links' + (r.error ? ': ' + r.error : '.'), { title: 'LINKS' });
+  showMsg(r.on ? 'SPOTIFY LINKS OPEN IN SORANIX' : 'SPOTIFY LINKS OPEN IN THE SPOTIFY APP AGAIN', 3000);
+}
+const linkItems = () => [
+  { label: 'Ask to play music links I copy (Discord, Telegram, browser...)', check: linkCopyOn(), disabled: !window.desktop?.linkWatch, fn: () => setLinkCopy(!linkCopyOn()) },
+  { label: 'Open spotify: links in Soranix (instead of the Spotify app)', check: LS.get('spLinks', false), disabled: !window.desktop?.spotifyLinks, fn: () => setSpotifyLinks(!LS.get('spLinks', false)) },
+  '-',
+  { label: 'Paste a link (Ctrl+V) or drag one onto Soranix to play it', disabled: true },
+];
+// what Soranix copied itself doesn't ask
+let LINK_SELF = '';
+function linkSetup() {   // (from boot: app.js is loaded after this file)
+  const d = window.desktop; if (!d?.onLink) return;
+  d.onLink(m => {
+    if (m.type === 'open') return playLink(m.text);
+    if (m.type !== 'copied' || !linkCopyOn() || m.text === LINK_SELF) return;   // (Soranix's own Copy link doesn't ask)
+    const lk = parseMusicLink(m.text); if (!lk) return;
+    d.linkNotify('Play in Soranix?', `${linkWhat(lk)} copied - click here to play it`, m.text);
+  });
+  if (linkCopyOn()) d.linkWatch(true);
+  if (LS.get('spLinks', false)) d.spotifyLinks(true);   // (the Spotify app takes them back when it starts)
+  // paste anywhere (not while typing in a box): a music link plays
+  document.addEventListener('paste', e => {
+    const t = e.clipboardData?.getData('text') || '';
+    const box = e.target.closest?.('input, textarea, [contenteditable]');
+    if (box && box.id !== 'q') return;
+    const lk = parseMusicLink(t); if (!lk) return;
+    e.preventDefault(); if (box) box.value = '';
+    playLink(lk);
+  });
+  // a link dragged onto Soranix (from a browser, Discord...)
+  const linkIn = e => { const ty = [...(e.dataTransfer?.types || [])]; return !DRAG && (ty.includes('text/uri-list') || ty.includes('text/plain')); };
+  addEventListener('dragover', e => { if (linkIn(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  addEventListener('drop', e => {
+    if (!linkIn(e)) return;
+    const lk = parseMusicLink(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'));
+    e.preventDefault();
+    if (lk) playLink(lk); else showMsg('NOT A SPOTIFY, YOUTUBE MUSIC OR SOUNDCLOUD LINK', 2500);
+  });
 }

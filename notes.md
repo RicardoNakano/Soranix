@@ -1,19 +1,34 @@
 ## What's new
 
-**Smart lyrics** (lyrics window > **Search** > Smart lyrics, off by default)
-- Finds the right lyrics by itself on Spotify, YouTube Music and SoundCloud. It reads titles like a person would: "Nothing Special (Acoustic, Milwaukee, 6-26-03)" is the song "Nothing Special", live and acoustic, and "Scott Lucas (Local H)" means the band Local H.
-- Searches two free sources at once (LRCLIB and NetEase) and prefers synced lyrics with the same length as what's playing.
-- Fixes timing on its own: it skips a music video's intro and stretches the lyrics to fit a live or other version.
-- **Listens to the song** to line the lyrics up with the singing. The timing blinks while it listens and shows "A" when it's done. It only acts when it's sure, and it's done once per song. The sound never leaves your PC.
+**Play links in Soranix**
+- Spotify, YouTube Music and SoundCloud links play in Soranix: songs, albums, playlists, artists, Spotify episodes and podcasts, and short links (youtu.be, spotify.link, on.soundcloud.com).
+- Copy a link in Discord, Telegram or your browser and a "Play in Soranix?" notification pops up. Click it to play.
+- Or press Ctrl+V on Soranix, paste into the search box and press Enter, or drag a link onto Soranix.
+- A link from another service switches Soranix over and plays it there.
+- Settings > Links: turn the copied-link notification off, or have `spotify:` links open in Soranix instead of the Spotify app (off by default; turning it off gives them back to Spotify).
 
-**Lyrics timing**
-- **Sync** button: press it, then click the line being sung right now. Click a second, later line and it also fixes the speed.
-- The ◀ ▶ buttons now move the lyrics by 0.1 s. You can also scroll the mouse wheel over the timing: up +0.1 s, down -0.1 s.
-- With Smart lyrics on, your timing is kept for each song.
+**Minimize to tray and start with Windows**
+- Settings > Minimize to tray: Soranix gets an icon next to the clock and minimizing hides it from the taskbar. Click the icon to show or hide it; right-click it for Play / Pause, Next, Previous and Quit.
+- Settings > Open Soranix when Windows starts. With the tray on, it starts quietly in the tray.
 
-**Lyrics search**
-- Search now opens its own window. Type the song and artist, see up to 30 results (synced or plain, length, a preview), and click one.
-- **Lyrics you pick are remembered with your timing for that song**, even with Smart lyrics off. They're kept on your PC.
+**Equalizer**
+- A classic 10-band equalizer window (EQ button on the player, or Alt+G) for Spotify, YouTube Music and SoundCloud.
 
-**Visualizers**
-- The system sound is now captured clean, in stereo and without voice-call filters, so the visualizers follow the music more faithfully.
+**Spotify: far fewer Web API requests**
+- Playlists, albums, artists and search are read through a hidden Spotify web session (like spotifast), so Soranix hits Spotify's rate limits much less. Settings > Spotify web session.
+
+**SoundCloud**
+- Sign-in rebuilt: one SoundCloud browser, a real Chrome identity, and Google, Facebook and Apple sign-in windows work.
+- Likes, unlikes and playlist changes go through SoundCloud's own page, and liking is instant.
+- Playlists you make or like show up in the library.
+- Full control of your own playlists: rename, description, public / private, delete, remove songs and move them.
+
+**Everything else**
+- Copy link works for every song, playlist, album and artist on every service (several songs at once too).
+- Pop-ups are normal windows: you can keep using Soranix while one is open.
+- The volume bar's colour follows the level (YouTube Music red to pink, SoundCloud orange to yellow).
+- Turning the video off in YouTube Music brings the cover back.
+
+**Uses much less memory**
+- About 1.2 GB down to about 0.5 GB in Spotify mode: the hidden Spotify web session no longer loads pictures, fonts, video or DRM, and closes itself after 5 idle minutes (it reopens by itself when needed).
+- The copied-link watcher is a 5 KB helper instead of PowerShell.
