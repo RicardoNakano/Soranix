@@ -1,7 +1,7 @@
 # Soranix
 
 **A classic-style desktop music player for Spotify Premium, YouTube Music and SoundCloud on Windows, now also on Mac and Linux (test builds).**
-Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synced lyrics, playlists that mix songs from all three services, a Discord "Listening to" activity, and a design built around one goal: use as few Spotify requests as possible, so you don't hit Spotify's cooldowns.
+Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synced lyrics, playlists that mix songs from all three services, a Discord "Listening to" activity, Last.fm scrobbling, and a design built around one goal: use as few Spotify requests as possible, so you don't hit Spotify's cooldowns.
 
 **Spotify mode** (green):
 
@@ -19,7 +19,7 @@ Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synce
 
 <p align="center"><img src="docs/screenshots/mixed-playlist.png" alt="The playlist window with two Spotify songs in green and two YouTube Music songs in red" width="600"></p>
 
-> Unofficial, fan-made project. Not made, endorsed or supported by Spotify, YouTube, SoundCloud or Discord. "Spotify" is a trademark of Spotify AB; "YouTube Music" is a trademark of Google LLC; "SoundCloud" is a trademark of SoundCloud Global Limited & Co. KG; "Discord" is a trademark of Discord Inc.
+> Unofficial, fan-made project. Not made, endorsed or supported by Spotify, YouTube, SoundCloud, Discord or Last.fm. "Spotify" is a trademark of Spotify AB; "YouTube Music" is a trademark of Google LLC; "SoundCloud" is a trademark of SoundCloud Global Limited & Co. KG; "Discord" is a trademark of Discord Inc.; "Last.fm" is a trademark of Last.fm Ltd.
 
 ## Download
 
@@ -92,24 +92,29 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 
 **YouTube Music needs no setup:** pick **YouTube Music** when Soranix starts (or click the logo on the player to switch). Sign in with your Google account from the library to get your Liked music and playlists; searching and Discover work without signing in.
 
-**SoundCloud needs no setup either:** pick **SoundCloud**; searching, Discover and playing work right away. For your Likes and playlists, use **Sign in with authorized token** in the library (SoundCloud refuses its own sign-in inside apps): open soundcloud.com in Firefox or Chrome, signed in, press F12 and copy the value of the `oauth_token` cookie (Firefox: Storage > Cookies; Chrome: Application > Cookies), then paste it into Soranix. It stays on your PC, is only sent to SoundCloud, and lasts about a day; Log out removes it.
+**SoundCloud needs no setup either:** pick **SoundCloud**; searching, Discover and playing work right away. For your Likes and playlists, use **Sign in to SoundCloud** in the library: SoundCloud's own sign-in page opens in a window, and once you're in, Soranix keeps the login fresh by itself. SoundCloud's bot check sometimes refuses sign-ins from some networks; then use **Sign in with authorized token** instead: open soundcloud.com in Firefox or Chrome, signed in, press F12 and copy the value of the `oauth_token` cookie (Firefox: Storage > Cookies; Chrome: Application > Cookies), then paste it into Soranix. It stays on your PC, is only sent to SoundCloud, and lasts about a day; Log out removes it.
+
+**Last.fm (optional):** **Settings (Ctrl+P) > Last.fm > Connect to Last.fm...** explains the steps: make a free Last.fm API account once, paste its API key and shared secret, then allow Soranix on Last.fm's page in your browser.
 
 ## Features
 
 **Player and windows**
 - Main window with 7-segment time, scrolling title, visualizer, volume, balance, seek and the classic transport buttons.
 - Windows snap and dock together, can be resized, rolled up (double-click a title bar) and moved across monitors.
-- Sizes: Normal, Medium, Large. Optional **Always on top**.
+- Sizes: Normal, Medium, Large, or any size: drag the grip in the player's bottom-right corner (it snaps to the sharp sizes when you let go close to one; your own size shows as **Size > Custom**). Optional **Always on top**.
+- **Mouse wheel** over the player changes the volume (over the balance slider: the balance).
 - Clicks pass through empty space to the apps behind it.
 
 **Your music**
-- **Library**: Liked Songs, Recently Played, Top Songs and Top Artists, Saved Albums, followed artists, podcasts, and all your playlists.
+- **Library**: Liked Songs, Recently Played, Top Songs and Top Artists, Saved Albums, followed artists, podcasts, and all your playlists. **Double-click** a playlist in the sidebar to play it.
+- **Playlists by other people** (ones you follow, Spotify's own, from search) show their first 100 songs; **Play** plays all of it.
 - **Search**: Spotify-wide search. With Liked Songs or a playlist open, the search box searches inside that list instead.
 - **Playlist editor** and **Spotify playlists you made**: drag songs to reorder (saved to Spotify), add and remove songs, create, rename and delete playlists.
 - **Up Next** and **Queue** windows show what plays next and the songs you queued.
 - **Similar music after a search**: play a song from Search and a mix of related artists follows it instead of the other search results. Artists are spaced apart, karaoke and instrumental versions are left out, a few of your liked songs are mixed in, recently played songs aren't repeated, and skipping an artist early plays less of them.
 - **Artist window**: bio and links (MusicBrainz, Wikipedia), discography, follow and unfollow.
 - **Song info**, synced **lyrics** (LRCLIB) and a **MilkDrop** visualizer (Butterchurn) that reacts to your PC's sound.
+- Lyrics wrong or missing? **Search** in the lyrics window: type the song and artist, pick the right lyrics, and Soranix keeps your pick for that song. **Earlier / Later** fix the timing.
 - **Discover new music**: a grid of covers with a mix made for you. **New mix** and **More** each take 20 songs.
 
 **YouTube Music (in test)**
@@ -117,6 +122,7 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 - Same windows and controls: playlist, Up Next, queue, Now Playing, lyrics, mini mode, media keys and hotkeys.
 - No ads. Discover (YouTube Music's picks for you), search with All / Songs / Videos / Albums / Artists / Playlists filters, Liked music and your playlists.
 - Always the audio version of a song; **Video** in Now Playing shows the music video instead of the cover.
+- Lyrics for music videos too: the song and artist are read from the video's title.
 - Only the service you use runs, so YouTube Music mode never sends Spotify a request.
 
 **SoundCloud (in test)**
@@ -131,6 +137,9 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 **Discord activity**
 - The Discord button (next to shuffle) shows **"Listening to YouTube Music"** or **"Listening to SoundCloud"** on your Discord profile, with the song, artist, cover and a progress bar. Nothing shows while paused.
 - One-time setup in **Settings > Discord activity...**: make a Discord application per service in Discord's Developer Portal (named "YouTube Music" / "SoundCloud", which is what the title shows) and paste its Application ID. For Spotify, Discord already shows your listening by itself when Spotify is connected in Discord.
+
+**Last.fm scrobbling**
+- Songs you play on any of the three services are added to your Last.fm profile: "now playing" when a song starts, a scrobble once you've heard half of it (or 4 minutes). Podcasts and songs under 30 seconds don't count. Offline, scrobbles wait and are sent later.
 
 **Mixed playlists**
 - The playlist window shows each song in its service's colour: Spotify green, YouTube Music red, SoundCloud orange. Drag songs in from the library or Discover.
@@ -151,6 +160,7 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 | Shuffle / repeat | `Ctrl + S` / `Ctrl + R` |
 | Volume up / down | `Ctrl + ↑` / `Ctrl + ↓` (or `↑` / `↓`) |
 | Mute / unmute | `Ctrl + Shift + ↓` |
+| Volume with the mouse | Mouse wheel over the player |
 | Seek 5 seconds | `←` / `→` |
 | Search Spotify | `Ctrl + K` or `Ctrl + L` |
 | Search inside the open playlist or Liked Songs | `Ctrl + F` |
@@ -175,19 +185,25 @@ Saved copies take very little space (well under 1 MB for a typical library). Any
 
 ## Spotify's limits (not bugs)
 
-- **Playlists by other people:** since February 2026, Spotify only lets apps list the songs of playlists you made or collaborate on. Other playlists still play with **Play**.
+- **Playlists by other people:** since February 2026, Spotify only lets apps list the songs of playlists you made or collaborate on. For other public playlists, Soranix reads their first 100 songs from Spotify's public embed player instead (no album names or covers there); **Play** still plays all of it. Other people's private playlists can't be listed.
 - **Search results:** 10 per page; **More** loads the next page.
 - **Accounts:** development-mode Spotify apps work for the owner plus up to 5 users added in User Management.
 - **Genres:** Spotify no longer gives apps genres or related artists, so the similar-music mix gets related artists from Deezer's free public API (only the artist's name is sent).
+
+## Troubleshooting
+
+- **White flashing:** Soranix draws its windows with your graphics card, which some older or buggy graphics drivers can't handle. Choose **Settings > Hardware acceleration > Always off** and restart. **Automatic** (the default) already turns it off on very old drivers, and after Soranix's graphics part crashes twice. With it off, everything still works; MilkDrop runs slower.
 
 ## Privacy
 
 - Your login and settings stay on your PC (`%APPDATA%\Soranix`). There's no Soranix server.
 - The visualizers analyse your PC's sound output locally. Nothing is recorded or sent anywhere.
-- Outside Spotify, Soranix only contacts public music databases: LRCLIB (lyrics), MusicBrainz and Wikipedia (artist info) and Deezer (related artists). It sends them song or artist names only.
+- Outside Spotify (and Last.fm, if you connect it), Soranix only contacts public music databases: LRCLIB (lyrics), MusicBrainz and Wikipedia (artist info) and Deezer (related artists). It sends them song or artist names only.
 - In YouTube Music mode, Soranix plays through YouTube Music's own website in a hidden window, signed in with your Google account (if you sign in). Lyrics there also come from a public lyrics service, looked up by the song's YouTube ID.
 - In SoundCloud mode, Soranix asks SoundCloud's web API itself (with the public client ID SoundCloud's website uses) and plays SoundCloud's own stream links. Your SoundCloud token, if you add one, is kept on your PC and only sent to SoundCloud.
 - The Discord activity is only sent to the Discord app on your PC (its local connection), and only while it's on and something plays.
+- Last.fm, only if you connect it: the song, artist, album, length and time you played it, sent to Last.fm with your Last.fm login. Your Last.fm API key and login stay on your PC.
+- Songs of other people's Spotify playlists come from Spotify's public embed player page (open.spotify.com/embed); nothing about you is sent with it.
 
 ## Building from source
 
@@ -228,6 +244,6 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 
 ## Credits
 
-Electron ([castLabs build with Widevine](https://github.com/castlabs/electron-releases), MIT), [Butterchurn](https://github.com/jberg/butterchurn) and Butterchurn presets (MIT), [LRCLIB](https://lrclib.net), [MusicBrainz](https://musicbrainz.org), Wikipedia, Deezer API.
+Electron ([castLabs build with Widevine](https://github.com/castlabs/electron-releases), MIT), [Butterchurn](https://github.com/jberg/butterchurn) and Butterchurn presets (MIT), [LRCLIB](https://lrclib.net), [MusicBrainz](https://musicbrainz.org), Wikipedia, Deezer API, [Last.fm API](https://www.last.fm/api).
 
 This software is provided "as is", without warranty of any kind.
