@@ -2234,30 +2234,45 @@ async function lyricsForCurrent() {
   if (!t) { LYR.key = null; box.innerHTML = '<div class="lyr-msg">Play a song and its lyrics show up here.</div>'; return; }
   const key = t.uri;
   if (LYR.key === key) return;
-  LYR.key = key; LYR.lines = null; LYR.plain = null; LYR.cur = -1;
+  LYR.key = key; LYR.lines = null; LYR.plain = null; LYR.raw = null; LYR.cur = -1; LYR.picked = false;
+  if (LYR.sync) lyrSyncMode(false);
+  lsnStop();
   const info = { name: t.name, artist: t.artists?.[0]?.name || '', album: t.album?.name || '', dur: S.dur || t.duration_ms || 0 };
   box.innerHTML = '<div class="lyr-msg">Looking for lyrics...</div>';
   let j = LYR.cache.get(key);
   if (j === undefined) {
     // lyrics you picked with Search for this song come first
     const pick = LS.get('lyrPicks', {})[key];
-    if (pick) j = await fetch('https://lrclib.net/api/get/' + pick.id).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    // (kept on this PC after the first time, so a pick costs one request ever)
+    if (pick) {
+      j = (await DB.get('lyrpick:' + pick.id))?.v || null;
+      if (!j) {
+        j = await fetch('https://lrclib.net/api/get/' + pick.id).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        if (j) DB.set('lyrpick:' + pick.id, { at: Date.now(), v: j });
+      }
+    }
     if (j) j.picked = true;
   }
+  LYR.picked = !!j?.picked;
   if (j === undefined || j === null && !LYR.cache.has(key)) {
-    try { j = YT.on ? await ytLyrics(t, info) : await fetchLyrics(info); LYR.cache.set(key, j); }
+    try { j = lyrSmartOn() ? await smartLyrics(t, info) : YT.on ? await ytLyrics(t, info) : await fetchLyrics(info); LYR.cache.set(key, j); }
     catch (e) { if (LYR.key === key) box.innerHTML = `<div class="lyr-msg">Could not reach the lyrics service.<br>${esc(e.message)}</div>`; LYR.key = null; return; }
   }
   if (LYR.key !== key) return;
+  lyrUseOffset(key, j, info);
   // where these lyrics came from (YouTube Music mode tries lyrics timed to the exact song first)
-  $('.lyr-src').textContent = j?.limusic ? 'lyrics: synced to this song' : j?.picked ? 'lyrics: lrclib.net (your pick)' : j ? 'lyrics: lrclib.net' : 'lyrics: none found';
+  const smart = j?.smart ? ' (smart)' : '';
+  $('.lyr-src').textContent = j?.limusic ? 'lyrics: synced to this song' + smart : j?.picked ? 'lyrics: lrclib.net (your pick)' : j?.source === 'netease' ? 'lyrics: netease' + smart : j ? 'lyrics: lrclib.net' + smart : 'lyrics: none found';
   $('.lyr-src').title = j?.limusic ? 'Lyrics timed to this exact song on YouTube Music'
-    : j?.picked ? 'From LRCLIB (lrclib.net), picked by you with Search' : j ? 'From LRCLIB (lrclib.net)' : 'No lyrics were found for this song';
+    : j?.picked ? 'From LRCLIB (lrclib.net), picked by you with Search'
+    : j?.smart ? `From ${j.smart.src || 'LRCLIB'}: "${j.trackName}" by ${j.artistName}, the best of ${j.smart.n} results (LRCLIB + NetEase) for ${j.smart.as}` : j ? 'From LRCLIB (lrclib.net)' : 'No lyrics were found for this song';
   if (!j) { box.innerHTML = '<div class="lyr-msg">No lyrics found for this song.<br>Press <b>Search</b> below to look for them yourself.</div>'; return; }
   if (j.instrumental) { box.innerHTML = '<div class="lyr-msg">♪ Instrumental ♪</div>'; return; }
-  const synced = j.limusic || parseLRC(j.syncedLyrics);
+  LYR.raw = j.limusic || parseLRC(j.syncedLyrics);
+  const synced = lyrScaled(LYR.raw, LYR.timing || { scale: 1 });
   if (synced.length) {
     LYR.lines = synced;
+    lsnBegin(key, j);
     box.innerHTML = `<div class="lyr-line intro" data-i="-1"><span>\u25CF \u25CF \u25CF</span></div>` +
       synced.map((l, i) => {
         // Every line fills word by word in sung order, so a line that wraps onto two rows
@@ -2332,68 +2347,504 @@ addEventListener('resize', () => { if (LYR.lines) { padLyrics(); LYR.cur = -2; }
 function setupLyrics() {
   const box = $('#lyr-text');
   box.addEventListener('click', e => {
-    const l = e.target.closest('.lyr-line'); if (!l || !LYR.lines || !S.track || !S.player) return;
+    const l = e.target.closest('.lyr-line'); if (!l || !LYR.lines || !S.track) return;
     const i = +l.dataset.i;
+    if (LYR.sync) return lyrTap(i);
+    if (!S.player) return;
     const ms = i < 0 ? 0 : Math.max(0, LYR.lines[i].t - LYR_BASE - LYR.offset);
     S.player.seek(ms); S.pos = ms; S.ts = performance.now(); showMsg('SEEK: ' + fmt(ms));
   });
   // scrolling by hand pauses auto-follow for a few seconds
   let t = 0;
   box.addEventListener('wheel', () => { LYR.follow = false; clearTimeout(t); t = setTimeout(() => { LYR.follow = true; LYR.cur = -2; }, 4000); }, { passive: true });
-  const off = d => { LYR.offset += d; LS.set('lyrOffset2', LYR.offset); $('#lyr-off').textContent = (LYR.offset > 0 ? '+' : '') + (LYR.offset / 1000).toFixed(1) + 's'; LYR.cur = -2; };
-  $('#lyr-early').onclick = () => off(-500);
-  $('#lyr-late').onclick = () => off(500);
-  off(0);
-  $('#lyr-retry').onclick = e => searchLyrics(e);
+  const off = d => {
+    LYR.offset = Math.round((LYR.offset + d) / 100) * 100; LYR.cur = -2; // steps of exactly 0.1s
+    // Smart lyrics or lyrics you picked: the correction belongs to this song and is kept for it;
+    // otherwise one shift for all
+    lsnStop();
+    if (lyrPerSong() && LYR.key) { lyrSaveSongOffset(LYR.key, LYR.offset); LYR.offAuto = false; }
+    else LS.set('lyrOffset2', LYR.offset);
+    lyrOffLabel();
+  };
+  $('#lyr-sync').onclick = () => lyrSyncMode(!LYR.sync);
+  $('#lyr-early').onclick = () => off(-100);
+  $('#lyr-late').onclick = () => off(100);
+  // mouse wheel over the timing: up = +0.1s, down = -0.1s (one step per notch, touchpads add up)
+  let wAcc = 0;
+  $('#lyr-off').addEventListener('wheel', e => {
+    e.preventDefault(); e.stopPropagation();
+    const d = e.deltaMode ? e.deltaY * 40 : e.deltaY;
+    if (Math.abs(d) >= 50) { wAcc = 0; return off(d < 0 ? 100 : -100); } // a mouse notch
+    wAcc += d; if (Math.abs(wAcc) < 50) return;                          // touchpad: add up
+    off(wAcc < 0 ? 100 : -100); wAcc = 0;
+  }, { passive: false });
+  lyrOffLabel();
+  $('#lyr-retry').onclick = () => searchLyrics();
   $('#lyr-theme').onclick = () => {
     const i = LYR_THEMES.findIndex(([k]) => k === LS.get('lyrTheme', 'green'));
     setLyricsTheme(LYR_THEMES[(i + 1) % LYR_THEMES.length][0]);
   };
   setLyricsTheme(LS.get('lyrTheme', 'green'), true);
 }
-/* Search (lyrics window): you type the song and artist (filled in from what plays, video titles
-   already cleaned), LRCLIB's matches show as a menu (synced first, the closest length first), and
-   the one you pick shows right away and is kept for that song (Soranix uses it from then on).
-   "Use the automatic lyrics" forgets the pick. One LRCLIB search per press, no Spotify requests. */
-async function searchLyrics(e) {
-  const t = S.track;
-  if (!t) return showMsg('PLAY A SONG FIRST', 1500);
-  const key = t.uri, at = { clientX: e?.clientX ?? 200, clientY: e?.clientY ?? 200 };
-  let name = t.name || '', artist = t.artists?.[0]?.name || '';
-  if (YT.on) { const row = S.now.find(x => x.id === t.id) || t; if (YT.svc === 'sc' || isVideoRow(row) || / [-–—] |\(|\[/.test(name)) ({ name, artist } = videoSong(name, artist)); }
-  else name = cleanTitle(name);
-  const r = await winDialog({ title: 'SEARCH LYRICS', ok: 'Search', message: 'Type the song and artist, then pick the right lyrics from the list.',
-    fields: [{ label: 'Song', value: name }, { label: 'Artist', value: artist, placeholder: 'optional' }] });
-  if (!r || !String(r[0]).trim()) return;
-  const [song, who] = [String(r[0]).trim(), String(r[1] || '').trim()];
-  showMsg('SEARCHING LYRICS...', 1500);
-  let list;
-  try {
-    const q = who ? { track_name: song, artist_name: who } : { q: song };
-    list = await (await fetch('https://lrclib.net/api/search?' + new URLSearchParams(q))).json();
-    if (who && !list.length) list = await (await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ q: `${who} ${song}` }))).json();
-  } catch { return showMsg('COULD NOT REACH THE LYRICS SERVICE', 2500); }
+/* Search (lyrics window): a SEARCH LYRICS window with the song and artist (filled in from what
+   plays, video titles already cleaned) and LRCLIB's matches listed right under them (synced and
+   the closest length first; pointing at one shows its first lines). It searches as it opens;
+   change the words and press Search (or Enter) to look again. Clicking a result shows it at once
+   and keeps it for that song (Soranix uses it from then on); "Automatic lyrics" forgets the pick.
+   One LRCLIB search per press, no Spotify requests. */
+/* Smart lyrics (toggle in the Search window; Spotify, YouTube Music and SoundCloud).
+   1. What plays is read like a person would read it:
+      - brackets and dashes that hold version details are taken off the title and remembered:
+        "Nothing Special (Acoustic, Milwaukee, 6-26-03)" -> song "Nothing Special", version
+        acoustic + live (a place and a date mean a concert); "Song - Live at Wembley", "Song
+        [Remastered 2011]", "(feat. X)", "(Official Video)" the same way;
+      - every name the artist line holds is a candidate: "Scott Lucas (Local H)" -> Scott Lucas,
+        and the band Local H; "A & B", "A, B", "A feat. B", "A x B" -> A and B; "X - Topic",
+        "XVEVO", "X Official" -> X;
+      - a YouTube video becomes its audio track's title, or the song read from the video title;
+        SoundCloud "Artist - Song" uploads are split.
+   2. YouTube Music: lyrics timed to exactly what plays (Limusic) win.
+   3. Otherwise LRCLIB is searched (the song with each artist name, then by words) and every
+      result is scored by the words it shares with the song and an artist name (accents,
+      brackets, "the" and punctuation ignored), synced over plain, the same version (live /
+      acoustic / remix...) over another one, and the closest length. The best is taken.
+   4. Timing (lyrTiming): same length -> as it is; a music video longer than its song -> the
+      lyrics start later by the difference (intro); a live / acoustic... version playing with the
+      lyrics of another version -> stretched to its length (x1.12 = 12% slower). Earlier /
+      Later while Smart lyrics is on is kept for that song (the 500 newest).
+   Results are kept on this PC for 30 days (a miss for a day). No Spotify requests. */
+const lyrSmartOn = () => !!LS.get('lyrSmart', false);
+function setLyrSmart(on) {
+  LS.set('lyrSmart', !!on);
+  showMsg(on ? 'SMART LYRICS: ON' : 'SMART LYRICS: OFF', 1800);
+  LYR.cache.clear(); LYR.key = null; lyricsForCurrent();
+}
+const LYR_VERSION = /\b(live|acoustic|unplugged|demo|remix|mix|edit|version|instrumental|karaoke|session|sessions|remaster(ed)?|mono|stereo|radio|extended|bonus|take|rehearsal|cover|orchestral|piano|stripped|reprise|sped up|slowed|nightcore|official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|mv|explicit|clean|feat|ft|featuring|with|from|bbc|kexp|tiny desk)\b|\b\d{1,2}[-./]\d{1,2}[-./]\d{2,4}\b|\b(19|20)\d{2}\b/i;
+const LYR_KINDS = ['live', 'acoustic', 'unplugged', 'demo', 'remix', 'instrumental', 'karaoke', 'orchestral', 'piano', 'stripped', 'reprise', 'sped up', 'slowed', 'nightcore', 'extended'];
+const lyrWords = x => String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(w => w && w !== 'the' && w !== 'a');
+const lyrNorm = x => lyrWords(String(x || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, ' ')).join(' ');
+// "Nothing Special (Acoustic, Milwaukee, 6-26-03)" -> { title: "Nothing Special", kinds: ["acoustic", "live"] }
+function lyrSplitTitle(raw) {
+  let title = String(raw || '');
+  const extra = [];
+  // bracket groups and dash tails that hold version details
+  title = title.replace(/\s*[\(\[\uFF08\u3010]([^\)\]\uFF09\u3011]*)[\)\]\uFF09\u3011]/g, (m, inner) => (extra.push(inner), ' '));
+  title = title.replace(/\s+[-\u2013\u2014]\s+([^-\u2013\u2014]+)$/, (m, tail) => (LYR_VERSION.test(tail) ? (extra.push(tail), '') : m));
+  title = title.replace(/\s+(feat|ft|featuring)\.?\s.*$/i, '').replace(/\s+/g, ' ').trim() || String(raw || '').trim();
+  const info = extra.join(' ').toLowerCase();
+  const kinds = LYR_KINDS.filter(k => new RegExp('\\b' + k + '\\b').test(info));
+  // a place or a date in the brackets means a concert recording
+  if (!kinds.includes('live') && /\b\d{1,2}[-./]\d{1,2}[-./]\d{2,4}\b|\b(at|in)\s+[A-Z]/i.test(extra.join(' '))) kinds.push('live');
+  if (!kinds.includes('live') && extra.some(e => !LYR_VERSION.test(e) && /^[A-Z][\w .'-]+(,\s*[A-Z][\w .'-]+)*$/.test(e.trim()) && kinds.length)) kinds.push('live');
+  return { title, kinds };
+}
+// "Scott Lucas (Local H)" -> ["Scott Lucas", "Local H"]; "A & B feat. C" -> ["A", "B", "C"]
+function lyrArtists(raw) {
+  const out = [];
+  const add = x => { x = String(x || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').replace(/\s+(official|music|tv|channel)$/i, '').trim(); if (x && !out.some(o => o.toLowerCase() === x.toLowerCase())) out.push(x); };
+  const s = String(raw || '');
+  const inner = [...s.matchAll(/[\(\[]([^\)\]]+)[\)\]]/g)].map(m => m[1]);
+  const outer = s.replace(/\s*[\(\[][^\)\]]*[\)\]]/g, ' ').trim();
+  for (const part of [outer, ...inner]) for (const name of part.split(/\s*(?:,|&|\band\b|\bx\b|\+|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bvs\.?)\s*/i)) add(name);
+  add(outer);
+  return out.slice(0, 4);
+}
+// what plays, as a song: its title, every artist name it may go by, its version, and whether it's a video
+function lyrAsSong(t, info) {
+  let name = info.name || '', artist = info.artist || '', album = info.album || '', video = false, playId = null;
+  const more = (t.artists || []).slice(1).map(a => a.name);
+  if (YT.on && YT.svc === 'ytm') {
+    const row = S.now.find(x => x.id === t.id) || QU.items.find(x => x.id === t.id) || t;
+    playId = YT.st?.id || t.id;
+    video = /OMV|UGC/.test(YT.st?.mvType || '') || (!YT.st?.mvType && isVideoRow(row));
+    const audio = YT.audioOf?.[row.id];
+    if (audio?.title) { name = audio.title; artist = audio.artists?.[0] || artist; album = audio.album || ''; }
+    else if (isVideoRow(row) || / [-\u2013\u2014] |[\u300c\u300e|]/.test(name)) { const v = videoSong(name, artist); if (v.artist && v.artist !== artist) more.unshift(artist); name = v.name; artist = v.artist; album = ''; }
+  } else if (YT.on && YT.svc === 'sc') {
+    if (/ [-\u2013\u2014] |[\u300c\u300e|]/.test(name)) { const v = videoSong(name, artist); if (v.artist !== artist) more.push(artist); name = v.name; artist = v.artist; }
+  }
+  const { title, kinds } = lyrSplitTitle(name);
+  const albumKinds = lyrSplitTitle(album).kinds;
+  return { name: title, raw: name, artists: lyrArtists([artist, ...more].join(', ')), artist: lyrArtists(artist)[0] || artist,
+    album, kinds: [...new Set([...kinds, ...albumKinds])], dur: info.dur || 0, video, playId };
+}
+// how alike two names are, by the words they share (0..1)
+function lyrAlike(a, b) {
+  const A = lyrWords(a), B = lyrWords(b);
+  if (!A.length || !B.length) return 0;
+  if (A.join(' ') === B.join(' ')) return 1;
+  const sb = new Set(B), shared = A.filter(w => sb.has(w)).length;
+  return shared / Math.max(A.length, B.length);
+}
+function lyrScore(x, want, byWords) {
+  const title = lyrAlike(lyrSplitTitle(x.trackName).title, want.name);
+  if (title < 0.6) return -1;
+  const artist = Math.max(0, ...want.artists.map(n => lyrAlike(x.artistName, n)), ...lyrArtists(x.artistName).flatMap(an => want.artists.map(n => lyrAlike(an, n))));
+  if (artist < 0.5 && !(byWords && title === 1 && !want.artists.length)) return -1;
+  // the same version (live, acoustic...) counts; a different one counts against it
+  const kinds = lyrSplitTitle(x.trackName).kinds.concat(lyrSplitTitle(x.albumName).kinds);
+  const same = want.kinds.filter(k => kinds.includes(k)).length, other = kinds.filter(k => !want.kinds.includes(k)).length;
+  const version = same * 10 - other * 8;
+  const kind = x.syncedLyrics ? 15 : x.instrumental ? 2 : 6;
+  const diff = want.dur ? Math.abs(x.duration - want.dur / 1000) : 0;
+  // the same length (within 2 s) means the same recording, so its timing fits: that counts most;
+  // (a video or another version may differ in length a lot: counted much more loosely)
+  const len = !want.dur ? 5 : diff <= 2 ? 25 : Math.max(0, 15 - diff / (want.video || want.kinds.length ? 6 : 1));
+  return title * 40 + artist * 30 + version + kind + len;
+}
+// NetEase's LRC: credit lines ("作词 : ...", "Composer: ...") at the start are left out
+function neClean(lrc) {
+  return String(lrc || '').split('\n').filter(l => !/^\s*(\[[^\]]*\])+\s*(作词|作曲|编曲|制作人?|监制|混音|母带|和声|录音|吉他|贝斯|鼓|弦乐|出品|发行|OP|SP|词|曲|Lyricist|Composer|Arranger|Producer|Written by|Lyrics by|Music by)\s*[:：]/i.test(l)).join('\n');
+}
+async function neCandidates(want) {
+  if (!window.desktop?.netease) return [];
+  const found = await window.desktop.netease('search', `${want.name} ${want.artists[0] || ''}`.trim()).catch(() => []);
+  if (!Array.isArray(found)) return [];
+  // score without the lyrics first (title, artist, length), then fetch lyrics for the best two only
+  const as = found.map(x => ({ id: 'ne:' + x.id, neId: x.id, trackName: x.name, artistName: x.artists.join(', '), albumName: x.album, duration: x.dur / 1000, syncedLyrics: '[00:00.00]', source: 'netease' }));
+  const top = as.map(x => ({ x, sc: lyrScore(x, want, true) })).filter(c => c.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 2);
+  const out = [];
+  for (const { x } of top) {
+    const l = await window.desktop.netease('lyric', x.neId).catch(() => null);
+    if (!l || l.error) continue;
+    const lrc = neClean(l.lrc);
+    const synced = /\[\d+:\d+(\.\d+)?\]\s*\S/.test(lrc) && parseLRC(lrc).filter(z => z.text.trim()).length >= 4;
+    if (l.pure) out.push({ ...x, syncedLyrics: '', plainLyrics: '', instrumental: true });
+    else if (synced) out.push({ ...x, syncedLyrics: lrc, plainLyrics: lrc.replace(/\[[^\]]*\]/g, '').trim(), instrumental: false });
+  }
+  return out;
+}
+async function smartLyrics(t, info) {
+  const want = lyrAsSong(t, info);
+  const key = 'lyrsmart4:' + (want.playId || t.uri || t.id);
+  const c = await DB.get(key);
+  if (c && Date.now() - c.at < (c.v ? 30 * DAY : DAY)) return c.v;
+  let v = null;
+  const as = `${want.name} by ${want.artists.join(' / ')}${want.kinds.length ? ' (' + want.kinds.join(', ') + ')' : ''}`;
+  if (want.playId && window.desktop?.limusicLyrics) {
+    const lm = await window.desktop.limusicLyrics(want.playId).catch(() => null);
+    if (lm?.lines?.some(l => l.text.trim())) v = { limusic: lm.lines, via: lm.origin, smart: { n: 1, as, src: 'Limusic' } };
+  }
+  if (!v && want.name) {
+    // LRCLIB and NetEase at the same time; every result scored the same way
+    const get = async q => { const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(q)); if (!r.ok) throw new Error('Lyrics service error ' + r.status); return r.json(); };
+    const lrclib = (async () => {
+      const tries = [
+        ...want.artists.slice(0, 3).map(a => [{ track_name: want.name, artist_name: a }, false]),
+        [{ q: `${want.artists[0] || ''} ${want.name}`.trim() }, true],
+        [{ q: want.name }, true],
+      ];
+      const all = [], seen = new Set();
+      for (const [q, byWords] of tries) {
+        const list = (await get(q).catch(() => [])).filter(x => (x.syncedLyrics || x.plainLyrics || x.instrumental) && !seen.has(x.id));
+        list.forEach(x => { seen.add(x.id); all.push({ x: { ...x, source: 'lrclib' }, byWords }); });
+        // a synced match of exactly this length: no need to ask again
+        if (all.some(c => c.x.syncedLyrics && lyrScore(c.x, want, c.byWords) > 0 && (!want.dur || Math.abs(c.x.duration - want.dur / 1000) <= 2))) break;
+      }
+      return all;
+    })();
+    const ne = neCandidates(want).catch(() => []);
+    const cands = [...(await lrclib), ...(await ne).map(x => ({ x, byWords: true }))];
+    let best = null;
+    for (const { x, byWords } of cands) { const sc = lyrScore(x, want, byWords); if (sc > (best?.sc ?? 0)) best = { x, sc }; }
+    if (best) {
+      const got = lyrSplitTitle(best.x.trackName).kinds.concat(lyrSplitTitle(best.x.albumName).kinds);
+      v = { ...best.x, smart: { n: cands.length, as, score: Math.round(best.sc), kinds: want.kinds, got, src: best.x.source === 'netease' ? 'NetEase' : 'LRCLIB' }, video: want.video };
+    }
+  }
+  DB.set(key, { at: Date.now(), v });
+  return v;
+}
+// how these lyrics line up with what plays: { introMs, scale } (Smart lyrics only)
+function lyrTiming(j, dur) {
+  const none = { introMs: 0, scale: 1 };
+  if (!lyrSmartOn() || !j?.smart || j.limusic || !j.duration || !dur) return none;
+  const play = dur / 1000, d = play - j.duration;
+  if (Math.abs(d) <= 3) return none;
+  // a music video longer than the song: an intro before it starts
+  if (j.video && !j.smart.kinds?.length && d > 3 && d <= 60) return { introMs: Math.round(d * 10) * 100, scale: 1 };
+  // another version plays than the lyrics are for (live / acoustic... vs the studio one): stretched
+  // to its length; the same version of another length is left as it is (an ending, a fade)
+  const other = (j.smart.kinds || []).some(k => !(j.smart.got || []).includes(k));
+  const r = play / j.duration;
+  return other && r >= 0.7 && r <= 1.45 ? { introMs: 0, scale: +r.toFixed(3) } : none;
+}
+const lyrScaled = (lines, tm) => (tm.scale === 1 ? lines : lines.map(l => ({ ...l, t: Math.round(l.t * tm.scale), ...(l.end ? { end: Math.round(l.end * tm.scale) } : {}) })));
+// the 0.0s counter for this song: your correction for it, else the smart guess (Smart lyrics on),
+// or the one shift for every song (off)
+const lyrSongOffsets = () => LS.get('lyrSongOff', {});
+// timing kept per song: with Smart lyrics on, and always for lyrics you picked with Search
+const lyrPerSong = () => lyrSmartOn() || !!LYR.picked;
+// (heard = set by listening to the song; your own corrections have no mark and always win)
+function lyrSaveSongOffset(key, ms, scale, heard) {
+  const o = lyrSongOffsets(); o[key] = { ms, at: Date.now(), ...(scale ?? o[key]?.scale ? { scale: scale ?? o[key].scale } : {}), ...(heard ? { heard: true } : {}) };
+  LS.set('lyrSongOff', Object.fromEntries(Object.entries(o).sort((a, b) => b[1].at - a[1].at).slice(0, 500)));
+}
+function lyrUseOffset(key, j, info) {
+  LYR.offAuto = false;
+  LYR.timing = lyrTiming(j, info.dur);
+  const mine = lyrSmartOn() || j?.picked ? lyrSongOffsets()[key] : null;
+  if (mine?.scale) LYR.timing = { introMs: 0, scale: mine.scale, tapped: true };
+  if (mine) { LYR.offset = mine.ms; LYR.offAuto = mine.heard ? 'heard' : false; }
+  else if (!lyrSmartOn()) LYR.offset = LS.get('lyrOffset2', 0);
+  else { LYR.offset = -LYR.timing.introMs; LYR.offAuto = LYR.timing.introMs > 0; }
+  LYR.cur = -2;
+  lyrOffLabel();
+}
+function lyrOffLabel() {
+  const el = $('#lyr-off'); if (!el) return;
+  const sc = LYR.timing?.scale && LYR.timing.scale !== 1 ? ` \u00D7${LYR.timing.scale.toFixed(2)}` : '';
+  el.textContent = (LYR.offset > 0 ? '+' : '') + (LYR.offset / 1000).toFixed(1) + 's' + (LYR.offAuto ? ' A' : '') + sc;
+  el.classList.toggle('listening', LSN.on && LSN.key === LYR.key);
+  el.title = (LSN.on && LSN.key === LYR.key ? 'Listening to the song to line the lyrics up with the singing...\n' : '') +
+    (LYR.offAuto === 'heard' ? 'Set by Smart lyrics by listening to the song (kept for it). The arrows or the wheel correct it.'
+    : LYR.offAuto ? 'Set by Smart lyrics: this video seems to have an intro. Use the arrows to correct it (kept for this song).'
+    : lyrPerSong() && LYR.key && lyrSongOffsets()[LYR.key] ? `Your timing for this song (${LYR.picked ? 'kept with the lyrics you picked' : 'Smart lyrics keeps it'})`
+    : lyrPerSong() ? 'Timing for this song (the arrows set it for this song only)' : 'Timing for all songs (the arrows shift every song)') +
+    '\nScroll the mouse wheel here: up +0.1s, down -0.1s' +
+    (sc ? (LYR.timing.tapped ? `\nSpeed ${sc.trim()}: from your two taps (Sync).` : `\nStretched ${sc.trim()}: these lyrics are for a version of another length, so they're spread over this one.`) : '');
+}
+/* Sync (lyrics window, Smart lyrics on): tap to sync. Press Sync, then click the line that is
+   being sung right now: the timing snaps to it (one tap = the shift). Click a second line later
+   in the song and the speed is worked out too (two taps = shift + stretch, for a live or other
+   version). Both are kept for this song. Esc or Sync again ends it. */
+function lyrSyncMode(on) {
+  if (on && !lyrPerSong()) { showMsg('TURN ON SMART LYRICS (SEARCH WINDOW) TO SYNC SONGS ONE BY ONE', 3000); return; }
+  if (on && !LYR.raw?.length) { showMsg('NO SYNCED LYRICS TO LINE UP', 2000); return; }
+  LYR.sync = on ? { taps: [] } : null;
+  $('#lyr-sync').classList.toggle('on', !!on);
+  $('#w-lyr').classList.toggle('lyr-syncing', !!on);
+  if (on) showMsg('SYNC: CLICK THE LINE BEING SUNG RIGHT NOW', 4000);
+}
+function lyrTap(i) {
+  if (i < 0 || !LYR.raw?.[i] || !LYR.key) return;
+  lsnStop();
+  const now = curPos(), T = LYR.raw[i].t;
+  const taps = LYR.sync.taps.filter(t => t.i !== i);
+  taps.push({ i, T, at: now });
+  LYR.sync.taps = taps.slice(-2);
+  let scale = LYR.timing?.scale || 1;
+  const [a, b] = LYR.sync.taps;
+  // two lines far enough apart: their distance gives the speed
+  if (b && Math.abs(b.T - a.T) >= 8000 && Math.abs(b.at - a.at) >= 5000) {
+    const sc = (b.at - a.at) / (b.T - a.T);
+    if (sc >= 0.7 && sc <= 1.45) scale = +sc.toFixed(3);
+  }
+  // this line shows now: (T x scale) = position + offset
+  const ms = Math.round(T * scale - now);
+  LYR.timing = { introMs: 0, scale, tapped: scale !== 1 };
+  LYR.offset = ms; LYR.offAuto = false;
+  lyrSaveSongOffset(LYR.key, ms, scale !== 1 ? scale : 1);
+  // the lines again with the speed
+  LYR.lines = lyrScaled(LYR.raw, LYR.timing);
+  if (VL.key === LYR.key) VL.lines = LYR.lines;
+  LYR.cur = -2;
+  lyrOffLabel();
+  if (LYR.sync.taps.length >= 2 && scale !== 1) { showMsg(`SYNCED: SHIFT ${(ms / 1000).toFixed(1)}s, SPEED \u00D7${scale.toFixed(2)}`, 3000); lyrSyncMode(false); }
+  else showMsg(`SYNCED: SHIFT ${(ms / 1000).toFixed(1)}s - CLICK A LATER LINE TOO FOR THE SPEED (OR SYNC TO FINISH)`, 4000);
+}
+/* Listen to line up (Smart lyrics): while a song with synced lyrics plays, the system sound the
+   visualizers already hear is checked for singing, and the lyrics are slid to where the singing is.
+   Singing: how loud the voice band (250-3500 Hz) is, against the song's own loudness over the
+   seconds around it. The LRC says when lines are sung and where the gaps are; the shift (up to 8 s
+   either way) whose lines best match what's heard wins, but only after 40 s of sound, when it
+   clearly beats every other shift, three checks (15 s) in a row. Then it's applied ("A") and kept
+   for the song, so it's listened to only once. A song it can't be sure about is left as it is.
+   Your own corrections (arrows, wheel, Sync) stop it and always win. Nothing leaves the PC.
+   (Tested on recorded songs: the stereo "karaoke" trick, middle minus sides, did worse than this:
+   today's mixes spread the voice's echoes and doubles to the sides.) */
+const LSN = { on: false, key: null, iv: 0, an: null, fm: null, smp: [], next: 0, hist: [], center: 0 };
+function lsnNodes() {
+  if (LSN.an) return true;
+  if (!AUD.ok || !AUD.ctx || !AUD.src) return false;
+  const c = AUD.ctx;
+  LSN.an = c.createAnalyser(); LSN.an.fftSize = 2048; LSN.an.smoothingTimeConstant = 0;
+  AUD.src.connect(LSN.an);
+  LSN.fm = new Float32Array(LSN.an.frequencyBinCount);
+  const hz = c.sampleRate / 2048;
+  LSN.lo = Math.round(250 / hz); LSN.hi = Math.round(3500 / hz);
+  return true;
+}
+function lsnBegin(key, j) {
+  lsnStop();
+  // only Smart lyrics, not lyrics already timed to this exact song, and never over a kept timing
+  if (!lyrSmartOn() || j?.limusic || lyrSongOffsets()[key] || !window.desktop) return;
+  LSN.key = key; LSN.smp = []; LSN.next = 800; LSN.hist = []; LSN.center = LYR.offset; LSN.on = true;
+  LSN.iv = setInterval(lsnSample, 50);
+  lyrOffLabel();
+}
+function lsnStop() {
+  if (!LSN.on) return;
+  LSN.on = false; clearInterval(LSN.iv);
+  lyrOffLabel();
+}
+function lsnBand(a) {
+  let p = 0;
+  for (let k = LSN.lo; k <= LSN.hi; k++) p += Math.pow(10, a[k] / 10);
+  return 10 * Math.log10(p + 1e-12);
+}
+function lsnSample() {
+  if (!lyrSmartOn() || S.track?.uri !== LSN.key || LYR.key !== LSN.key || !LYR.lines?.length) return lsnStop();
+  if (S.paused || S.stopped || !lsnNodes() || !audioLive()) return;
+  LSN.an.getFloatFrequencyData(LSN.fm);
+  const m = lsnBand(LSN.fm);
+  if (!(m > -95)) return; // silence: nothing to hear
+  LSN.smp.push({ p: curPos(), m });
+  // checked every 5 s of sound, from 40 s on
+  if (LSN.smp.length >= LSN.next) {
+    LSN.next += 100;
+    const r = lsnSolve(LSN.smp, LYR.lines, LSN.center);
+    if (r) lsnJudge(r);
+  }
+  // about 3 minutes of sound without a clear answer: left as it is
+  if (LSN.on && LSN.smp.length > 3600) lsnStop();
+}
+/* the singing heard over time vs the lines of the lyrics shifted by o: correlation for every o */
+function lsnSolve(smp, lines, center, span = 8000) {
+  const n = smp.length; if (n < 300) return null;
+  // loudness changing slowly (a quiet verse, a loud chorus) isn't singing starting or stopping:
+  // each moment against the 6 s around it
+  const W = 60, hp = smp.map((_, i) => { let s = 0, c = 0; for (let k = Math.max(0, i - W); k <= Math.min(n - 1, i + W); k += 4) { s += smp[k].m; c++; } return smp[i].m - s / c; });
+  const mean = hp.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt(hp.reduce((a, b) => a + (b - mean) ** 2, 0) / n) || 1;
+  const v = hp.map(x => Math.max(-3, Math.min(3, (x - mean) / sd)));
+  // when singing is expected, on a 50 ms grid of the lyrics' time (a line: from its start for
+  // about as long as its letters take to sing, never into the next line)
+  const STEP = 50, endT = lines[lines.length - 1].t + 6000, E = new Uint8Array(Math.ceil(endT / STEP) + 1);
+  lines.forEach((l, i) => {
+    const letters = l.text.replace(/\s+/g, '').length; if (!letters || /^[♪\s]*$/.test(l.text)) return;
+    const next = i + 1 < lines.length ? lines[i + 1].t : l.t + 6000;
+    const b = Math.min(next - 150, l.t + Math.max(1500, letters * 80 + 800), l.end || Infinity);
+    for (let k = Math.max(0, Math.round(l.t / STEP)); k < Math.min(E.length, Math.round(b / STEP)); k++) E[k] = 1;
+  });
+  const curve = [];
+  for (let o = center - span; o <= center + span; o += STEP) {
+    let sv = 0, ss = 0, svs = 0, svv = 0, c = 0;
+    for (let i = 0; i < n; i++) {
+      const k = Math.round((smp[i].p + o) / STEP); if (k < 0 || k >= E.length) continue;
+      const e = E[k]; sv += v[i]; ss += e; svs += v[i] * e; svv += v[i] * v[i]; c++;
+    }
+    if (c < 200 || !ss || ss === c) { curve.push({ o, r: 0 }); continue; }
+    const mv = sv / c, ms = ss / c;
+    const r = (svs / c - mv * ms) / (Math.sqrt(Math.max(1e-9, svv / c - mv * mv)) * Math.sqrt(ms * (1 - ms)));
+    curve.push({ o, r });
+  }
+  const best = curve.reduce((a, b) => (b.r > a.r ? b : a));
+  const other = curve.filter(x => Math.abs(x.o - best.o) >= 800).reduce((a, b) => (b.r > a ? b.r : a), -1);
+  return { o: best.o, r: best.r, other, n, edge: Math.abs(best.o - center) >= span - 500 };
+}
+/* sure: 40 s of sound or more, a clear match (and clearly the best shift), not at the end of the
+   range (= the real one may be further away), and the same answer (within 0.3 s) three checks running */
+function lsnJudge(x) {
+  const sure = x.n >= 800 && !x.edge && x.r >= 0.15 && x.r - x.other >= 0.06;
+  LSN.hist = sure ? [...LSN.hist, x.o].slice(-3) : [];
+  if (LSN.hist.length < 3 || Math.max(...LSN.hist) - Math.min(...LSN.hist) > 300) return;
+  const ms = Math.round(LSN.hist.reduce((a, b) => a + b) / 3 / 100) * 100;
+  const key = LSN.key;
+  lsnStop();
+  const was = LYR.offset;
+  LYR.offset = ms; LYR.offAuto = 'heard'; LYR.cur = -2;
+  lyrSaveSongOffset(key, ms, LYR.timing?.scale !== 1 ? LYR.timing?.scale : undefined, true);
+  lyrOffLabel();
+  showMsg(Math.abs(ms - was) >= 200 ? `LYRICS LINED UP BY LISTENING: ${ms > 0 ? '+' : ''}${(ms / 1000).toFixed(1)}s` : 'LYRICS TIMING CHECKED BY LISTENING: RIGHT ON', 2500);
+}
+function lyrPick(key, x) {
+  const p = LS.get('lyrPicks', {});
+  // a timing made for other lyrics doesn't fit these: it starts over (the same pick keeps it)
+  if (p[key]?.id !== x.id) { const o = lyrSongOffsets(); delete o[key]; LS.set('lyrSongOff', o); }
+  p[key] = { id: x.id, at: Date.now() };
+  DB.set('lyrpick:' + x.id, { at: Date.now(), v: x });
+  // (the 300 newest picks are kept)
+  LS.set('lyrPicks', Object.fromEntries(Object.entries(p).sort((a, b) => b[1].at - a[1].at).slice(0, 300)));
+  if (S.track?.uri === key) { LYR.cache.set(key, { ...x, picked: true }); LYR.key = null; lyricsForCurrent(); }
+}
+function lyrUnpick(key) {
+  const p = LS.get('lyrPicks', {}); delete p[key]; LS.set('lyrPicks', p);
+  { const o = lyrSongOffsets(); delete o[key]; LS.set('lyrSongOff', o); } // its timing went with it
+  if (S.track?.uri === key) { LYR.cache.delete(key); LYR.key = null; lyricsForCurrent(); }
+}
+async function lyrSearch(song, who) {
+  const get = async q => { const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(q)); if (!r.ok) throw new Error('lyrics service error ' + r.status); return r.json(); };
+  let list = await get(who ? { track_name: song, artist_name: who } : { q: song });
+  if (who && !list.length) list = await get({ q: `${who} ${song}` });
   list = (list || []).filter(x => x.syncedLyrics || x.plainLyrics || x.instrumental);
   const sec = (S.dur || 0) / 1000;
-  list.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || (Math.abs(a.duration - sec) - Math.abs(b.duration - sec)));
-  const picks = LS.get('lyrPicks', {});
-  const items = list.slice(0, 15).map(x => ({
-    label: `${x.artistName} - ${x.trackName}${x.albumName && x.albumName !== x.trackName ? ` [${x.albumName.slice(0, 40)}]` : ''}  (${fmt(x.duration * 1000)}${x.syncedLyrics ? ', synced' : x.instrumental ? ', instrumental' : ', plain'})`,
-    check: picks[key]?.id === x.id,
-    fn: () => {
-      const p = LS.get('lyrPicks', {}); p[key] = { id: x.id, at: Date.now() };
-      // (the 300 newest picks are kept)
-      LS.set('lyrPicks', Object.fromEntries(Object.entries(p).sort((a, b) => b[1].at - a[1].at).slice(0, 300)));
-      if (S.track?.uri === key) { LYR.cache.set(key, { ...x, picked: true }); LYR.key = null; lyricsForCurrent(); }
+  return list.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || (Math.abs(a.duration - sec) - Math.abs(b.duration - sec))).slice(0, 30);
+}
+function searchLyrics() {
+  const t = S.track;
+  if (!t) return showMsg('PLAY A SONG FIRST', 1500);
+  if ($('.dlg-back .lyrs-dlg')) return $('.lyrs-dlg input').focus();
+  const key = t.uri;
+  let name = t.name || '', artist = t.artists?.[0]?.name || '';
+  { const w = lyrAsSong(t, { name, artist, album: t.album?.name || '', dur: S.dur || 0 }); name = w.name; artist = w.artist; }
+  closeMenus();
+  const back = document.createElement('div');
+  back.className = 'dlg-back';
+  const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
+  Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
+  back.innerHTML =
+    `<div class="win dlg wide active lyrs-dlg" role="dialog" aria-label="Search lyrics">` +
+    `<div class="title"><span class="ridge"></span><span class="tname">SEARCH LYRICS</span><span class="ridge"></span><span class="tbtn" data-x title="Close">&times;</span></div>` +
+    `<div class="dlg-body">` +
+    `<div class="lyrs-for">For: ${esc(t.name || '')}${t.artists?.[0]?.name ? ' - ' + esc(t.artists[0].name) : ''}</div>` +
+    `<div class="lyrs-q"><label class="dlg-f"><span>Song</span><input data-song value="${esc(name)}" spellcheck="false" autocomplete="off"></label>` +
+    `<label class="dlg-f"><span>Artist</span><input data-who value="${esc(artist)}" placeholder="optional" spellcheck="false" autocomplete="off"></label>` +
+    `<button class="btn yellow" data-go>Search</button></div>` +
+    `<div class="lyrs-list" role="listbox"></div>` +
+    `<div class="dlg-btns"><button class="btn lyrs-smart${lyrSmartOn() ? ' on' : ''}" data-smart title="Smart lyrics: for every song, Soranix searches the lyrics itself, picks the best match and sets the timing (videos with an intro get shifted; your corrections are kept per song)"><i></i>Smart lyrics</button>` +
+    `<span class="lyrs-gap"></span><button class="btn" data-auto title="Forget your pick for this song and use the lyrics Soranix finds by itself">Automatic lyrics</button><button class="btn" data-c>Close</button></div>` +
+    `</div></div>`;
+  $('#desktop').appendChild(back);
+  const list = $('.lyrs-list', back), song = $('[data-song]', back), who = $('[data-who]', back), auto = $('[data-auto]', back);
+  const close = () => { back.remove(); removeEventListener('keydown', keys, true); };
+  const keys = e => {
+    e.stopPropagation();   // (the player's own keys stay out while this is open)
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); go(); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.querySelector('.lyrs-row')) {
+      e.preventDefault();
+      const rows = [...list.querySelectorAll('.lyrs-row')], i = rows.indexOf(document.activeElement);
+      (rows[e.key === 'ArrowDown' ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)] || rows[0])?.focus();
+    }
+  };
+  addEventListener('keydown', keys, true);
+  auto.disabled = !LS.get('lyrPicks', {})[key];
+  let n = 0;
+  const go = async () => {
+    const q = song.value.trim(), w = who.value.trim();
+    if (!q) { song.focus(); song.classList.add('need'); return; }
+    song.classList.remove('need');
+    const my = ++n;
+    list.innerHTML = '<div class="lyrs-msg">Searching LRCLIB...</div>';
+    let res;
+    try { res = await lyrSearch(q, w); }
+    catch (e) { if (my === n) list.innerHTML = `<div class="lyrs-msg">Could not reach the lyrics service.<br>${esc(e.message)}</div>`; return; }
+    if (my !== n || !back.isConnected) return;
+    if (!res.length) { list.innerHTML = `<div class="lyrs-msg">No lyrics found for "${esc(q)}"${w ? ' by ' + esc(w) : ''}.<br>Try fewer words, or leave the artist empty.</div>`; return; }
+    const cur = LS.get('lyrPicks', {})[key]?.id;
+    list.innerHTML = res.map((x, i) => {
+      const kind = x.syncedLyrics ? 'synced' : x.instrumental ? 'instrumental' : 'plain';
+      const peek = String(x.plainLyrics || (x.syncedLyrics || '').replace(/\[[^\]]*\]\s*/g, '') || '').split('\n').filter(l => l.trim()).slice(0, 4).join('\n');
+      return `<button class="lyrs-row${x.id === cur ? ' on' : ''}" data-i="${i}" title="${esc(peek)}">` +
+        `<span class="lyrs-t">${esc(x.trackName)}</span><span class="lyrs-a">${esc(x.artistName)}${x.albumName && !/^(null|undefined|-)$/i.test(x.albumName) && x.albumName !== x.trackName ? ' \u00B7 ' + esc(x.albumName) : ''}</span>` +
+        `<span class="lyrs-d">${fmt(x.duration * 1000)}</span><span class="lyrs-k ${kind}">${kind}</span></button>`;
+    }).join('');
+    list.onclick = e => {
+      const r = e.target.closest('.lyrs-row'); if (!r) return;
+      lyrPick(key, res[+r.dataset.i]);
       showMsg('LYRICS SAVED FOR THIS SONG', 1500);
-    },
-  }));
-  if (!items.length) items.push({ label: `No lyrics found for "${song}"${who ? ' by ' + who : ''}`, disabled: true });
-  if (picks[key]) items.push('-', { label: 'Use the automatic lyrics again', fn: () => {
-    const p = LS.get('lyrPicks', {}); delete p[key]; LS.set('lyrPicks', p);
-    LYR.cache.delete(key); LYR.key = null; lyricsForCurrent();
-  } });
-  openMenu(at, items);
+      close();
+    };
+  };
+  $('[data-go]', back).onclick = go;
+  $('[data-smart]', back).onclick = e => { setLyrSmart(!lyrSmartOn()); e.currentTarget.classList.toggle('on', lyrSmartOn()); };
+  auto.onclick = () => { lyrUnpick(key); showMsg('AUTOMATIC LYRICS AGAIN', 1500); close(); };
+  $('[data-c]', back).onclick = close;
+  $('[data-x]', back).onclick = close;
+  back.addEventListener('pointerdown', e => { if (e.target === back) close(); });
+  song.focus(); song.select();
+  go();
 }
 /* lyrics themes: Green (the original), Player (the player's own LCD display and pixel font)
    and Sunset. Switching re-draws the saved lyrics, so it costs no requests. */
@@ -3210,7 +3661,12 @@ async function startAudioCapture() {
   AUD.tried = true;
   if (!window.desktop || !navigator.mediaDevices?.getDisplayMedia) return false;
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    // the sound as it is: in stereo and without the voice-call filters (echo cancelling, noise
+    // suppression and automatic loudness, on by default, bend music out of shape)
+    const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 };
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: raw })
+      .catch(() => navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }));
+    for (const t of stream.getAudioTracks()) await t.applyConstraints(raw).catch(() => {});
     stream.getVideoTracks().forEach(t => t.stop()); // only the sound is used
     const tracks = stream.getAudioTracks();
     if (!tracks.length) throw new Error('no sound track');
@@ -3359,9 +3815,12 @@ async function visLyricsLoad(t) {
   let j = LYR.cache.get(key);
   if (j === undefined) {
     const info = { name: t.name, artist: t.artists?.[0]?.name || '', album: t.album?.name || '', dur: S.dur || t.duration_ms || 0 };
-    try { j = YT.on ? await ytLyrics(t, info) : await fetchLyrics(info); LYR.cache.set(key, j); } catch { j = null; }
+    try { j = lyrSmartOn() ? await smartLyrics(t, info) : YT.on ? await ytLyrics(t, info) : await fetchLyrics(info); LYR.cache.set(key, j); } catch { j = null; }
   }
-  if (VL.key === key) VL.lines = j && !j.instrumental ? j.limusic || parseLRC(j.syncedLyrics) : [];
+  if (VL.key === key) {
+    const mine = lyrSmartOn() ? lyrSongOffsets()[key] : null;
+    VL.lines = j && !j.instrumental ? lyrScaled(j.limusic || parseLRC(j.syncedLyrics), mine?.scale ? { scale: mine.scale } : lyrTiming(j, S.dur || t.duration_ms || 0)) : [];
+  }
 }
 function visLyricsTick() {
   const box = $('#md-lyr');

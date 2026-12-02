@@ -565,6 +565,27 @@ app.whenReady().then(async () => {
   // Lyrics from Limusic's lyrics service (lyrics.limusic.app), filed by YouTube video id, timed
   // to the exact upload. Used in YouTube Music mode only; asked from here because the service
   // doesn't answer web pages directly.
+  // Smart lyrics' second free source: NetEase Cloud Music's public search and lyrics answers (no
+  // key, no account; what most free lyric apps use). Only the song and artist words are sent.
+  // search: up to 10 songs (id, name, artists, album, length); lyric: the LRC text of one song.
+  const NE_H = { 'User-Agent': `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`, Referer: 'https://music.163.com/' };
+  ipcMain.handle('netease-lyrics', async (_e, fn, arg) => {
+    try {
+      if (fn === 'search') {
+        const q = String(arg || '').slice(0, 200).trim(); if (!q) return [];
+        const r = await fetch('https://music.163.com/api/search/get?' + new URLSearchParams({ s: q, type: 1, limit: 10 }), { headers: NE_H });
+        const j = await r.json();
+        return (j.result?.songs || []).map(x => ({ id: x.id, name: String(x.name || ''), artists: (x.artists || []).map(a => String(a.name || '')), album: String(x.album?.name || ''), dur: +x.duration || 0 }));
+      }
+      if (fn === 'lyric') {
+        if (!/^\d{1,15}$/.test(String(arg))) return null;
+        const r = await fetch(`https://music.163.com/api/song/lyric?id=${arg}&lv=1&kv=1&tv=-1`, { headers: NE_H });
+        const j = await r.json();
+        return { lrc: String(j.lrc?.lyric || ''), pure: !!j.pureMusic || !!j.nolyric };
+      }
+    } catch (e) { return { error: e.message }; }
+    return null;
+  });
   ipcMain.handle('limusic-lyrics', async (_e, id) => {
     if (!/^[\w-]{11}$/.test(String(id))) return null;
     try {

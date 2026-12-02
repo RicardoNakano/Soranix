@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('desktop', {
   onGpu: cb => ipcRenderer.on('gpu-event', (_e, m) => cb(m)),
   // YouTube Music mode: lyrics from Limusic's lyrics service, by video id
   limusicLyrics: id => ipcRenderer.invoke('limusic-lyrics', id),
+  // Smart lyrics: NetEase Cloud Music's free lyrics (search by words / the LRC of one song)
+  netease: (fn, arg) => ipcRenderer.invoke('netease-lyrics', fn, arg),
   // Settings > Global hotkeys (Ctrl+Alt+Space / arrows anywhere); answers the ones it couldn't take
   globalKeys: on => ipcRenderer.invoke('global-keys', !!on),
   // the buttons under the taskbar preview (prev / play / pause / stop / next)

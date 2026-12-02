@@ -1,24 +1,19 @@
 ## What's new
 
-**Last.fm scrobbling**
-- Soranix can now add the songs you play to your Last.fm profile, from Spotify, YouTube Music and SoundCloud. Turn it on in **Settings (Ctrl+P) > Last.fm > Connect to Last.fm...**: it walks you through it.
-- "Now playing" shows when a song starts; a song counts once you've heard half of it (or 4 minutes). Podcasts and songs under 30 seconds don't count. If you're offline, scrobbles wait and are sent later.
+**Smart lyrics** (lyrics window > **Search** > Smart lyrics, off by default)
+- Finds the right lyrics by itself on Spotify, YouTube Music and SoundCloud. It reads titles like a person would: "Nothing Special (Acoustic, Milwaukee, 6-26-03)" is the song "Nothing Special", live and acoustic, and "Scott Lucas (Local H)" means the band Local H.
+- Searches two free sources at once (LRCLIB and NetEase) and prefers synced lyrics with the same length as what's playing.
+- Fixes timing on its own: it skips a music video's intro and stretches the lyrics to fit a live or other version.
+- **Listens to the song** to line the lyrics up with the singing. The timing blinks while it listens and shows "A" when it's done. It only acts when it's sure, and it's done once per song. The sound never leaves your PC.
 
-**Lyrics**
-- New **Search** button in the lyrics window (it replaces Reload): type the song and artist, pick the right lyrics from the list, and Soranix remembers your pick for that song.
-- YouTube videos find their lyrics much more often: a song that found nothing once is looked up again after a day, more video titles are understood, and a busy lyrics service is asked again instead of showing an error.
+**Lyrics timing**
+- **Sync** button: press it, then click the line being sung right now. Click a second, later line and it also fixes the speed.
+- The ◀ ▶ buttons now move the lyrics by 0.1 s. You can also scroll the mouse wheel over the timing: up +0.1 s, down -0.1 s.
+- With Smart lyrics on, your timing is kept for each song.
 
-**Player**
-- **Resize the player by its corner:** drag the grip in its bottom-right corner to make Soranix any size; the other windows grow with it and stay docked. Close to Normal / Medium / Large it snaps to that sharp size. Your own size shows in the menu as **Size > Custom**.
-- **Volume with the mouse wheel:** scroll over the player to change the volume (over the balance slider: the balance).
-- **Double-click a playlist** in the library sidebar to play it.
+**Lyrics search**
+- Search now opens its own window. Type the song and artist, see up to 30 results (synced or plain, length, a preview), and click one.
+- **Lyrics you pick are remembered with your timing for that song**, even with Smart lyrics off. They're kept on your PC.
 
-**Spotify**
-- **Playlists made by other people** (ones you follow, Spotify's own, from search) now show their songs (up to 100) instead of "press Play to hear this one". Add to queue and Add to Soranix playlist work for them too, and Play still plays the whole playlist.
-
-**White flashing on older PCs**
-- New **Settings > Hardware acceleration**: Automatic, Always on or Always off. If Soranix flashes white on your PC, choose **Always off**. Automatic turns it off by itself on very old graphics drivers, or if Soranix's graphics part crashes twice.
-
-## Install
-
-On Soranix 1.0.335, the app offers this update by itself; press **Install** (or Settings > Check for updates). Otherwise, download **`Soranix-1.0.336.msi`** below and run it; it keeps your login and playlists.
+**Visualizers**
+- The system sound is now captured clean, in stereo and without voice-call filters, so the visualizers follow the music more faithfully.

@@ -699,3 +699,35 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .mx-note{margin-left:auto;color:#7a7e9c;font-size:10px}
 .drop-on{outline:2px dashed #e0c040;outline-offset:-3px}
 #grid tbody tr[draggable=true],.ytcard[draggable=true]{-webkit-user-drag:element}
+
+/* Search lyrics window: the song / artist boxes, then the results */
+.lyrs-for{color:#9aa0c4;font:10px/1.3 var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyrs-q{display:flex;gap:8px;align-items:flex-end}
+.lyrs-q .dlg-f{flex:1;min-width:0}
+.lyrs-q .btn{min-width:76px;padding:4px 12px}
+.lyrs-list{background:#000;border:1px solid #000;box-shadow:1px 1px 0 var(--hi);height:260px;overflow-y:auto;display:flex;flex-direction:column}
+.lyrs-msg{color:var(--g);font:12px/1.5 var(--font);padding:12px;text-align:center}
+.lyrs-row{display:grid;grid-template-columns:1fr auto auto;grid-template-rows:auto auto;column-gap:10px;align-items:center;text-align:left;flex:none;
+  background:transparent;border:0;border-bottom:1px solid #1a1c28;padding:5px 9px;cursor:pointer;font:11px var(--font);color:var(--g);width:100%}
+.lyrs-row:hover,.lyrs-row:focus{background:#1d2a1d;outline:none}
+.lyrs-row.on{background:#203a20}
+.lyrs-row.on .lyrs-t::after{content:'  \2713 your pick';color:#9f9;font-weight:normal}
+.lyrs-t{grid-column:1;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyrs-a{grid-column:1;grid-row:2;color:#8fbf8f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyrs-d{grid-column:2;grid-row:1/3;color:#c8cad8;font-family:var(--mono)}
+.lyrs-k{grid-column:3;grid-row:1/3;font-size:9px;padding:1px 5px;border:1px solid currentColor;color:#9aa0c4;text-transform:uppercase}
+.lyrs-k.synced{color:#3f3}
+
+/* Search lyrics: the Smart lyrics toggle (light on while it's on) */
+.lyrs-gap{flex:1}
+.lyrs-smart{display:inline-flex;align-items:center;gap:6px}
+.lyrs-smart i{width:7px;height:7px;background:#253225;border:1px solid #000;box-shadow:inset 1px 1px 0 #0006}
+.lyrs-smart.on i{background:#3f3;box-shadow:0 0 4px #3f3}
+
+/* Sync (tap to sync): the button lights, lines show they can be clicked */
+#lyr-sync.on{color:#000;background:#3f3}
+#w-lyr.lyr-syncing .lyr-line{cursor:crosshair}
+#w-lyr.lyr-syncing .lyr-line:hover{outline:1px dashed #3f3;outline-offset:-1px}
+#lyr-off{cursor:ns-resize}
+#lyr-off.listening{animation:lyrlisten 1.6s ease-in-out infinite}
+@keyframes lyrlisten{50%{color:#8f8}}
