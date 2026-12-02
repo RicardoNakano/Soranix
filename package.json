@@ -1,6 +1,6 @@
 {
   "name": "soranix",
-  "version": "1.0.335",
+  "version": "1.0.336",
   "private": true,
   "description": "Classic-style desktop player for your Spotify account",
   "main": "main.js",
