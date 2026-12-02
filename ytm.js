@@ -328,7 +328,8 @@ const YT_KEEP = { list: 30 * 60000, search: 864e5, lookup: 30 * 864e5 };   // 30
 async function ytCached(key, keepFor, load, fresh = false) {
   if (!fresh) {
     const c = await DB.get(YT.svc + ':' + key);
-    if (c && Date.now() - c.at < keepFor) return c.v;
+    // (an empty answer, "nothing found", is asked again after a day: the service may have it by then)
+    if (c && Date.now() - c.at < (c.v == null ? Math.min(keepFor, 864e5) : keepFor)) return c.v;
   }
   const v = await load();
   DB.set(YT.svc + ':' + key, { at: Date.now(), v });
@@ -453,15 +454,29 @@ async function ytPlayQueued() {
 async function ytLyrics(t, info) {
   if (YT.svc !== 'ytm') return fetchLyrics(info);   // (SoundCloud: LRCLIB, as in Spotify mode)
   // a video row: its audio track's lyrics (that's what plays, and it has the clean title)
-  const row = S.now.find(x => x.id === t.id) || t;
+  const row = S.now.find(x => x.id === t.id) || QU.items.find(x => x.id === t.id) || t;
   const video = isVideoRow(row);
   const a = video ? await ytAudioId(row) : null;
-  return ytCached('lyr2:' + (a ? a.videoId : t.id), YT_KEEP.lookup, async () => {
+  return ytCached('lyr3:' + (a ? a.videoId : t.id), YT_KEEP.lookup, async () => {
     const lm = await window.desktop.limusicLyrics?.(a ? a.videoId : t.id).catch(() => null);
     if (lm?.lines?.some(l => l.text.trim())) return { limusic: lm.lines, via: lm.origin };
-    if (a) return fetchLyrics({ ...info, name: a.title, artist: a.artists[0] || info.artist, album: a.album || '', dur: a.dur || info.dur });
-    // a video with no song version on YouTube Music: looked up by the song in its title
-    return video ? fetchLyrics({ ...videoSong(info.name, info.artist), album: '', dur: info.dur, video: true }) : fetchLyrics(info);
+    // LRCLIB, one way after the other until one has lyrics: the song version found for a video,
+    // the row as it is (songs), then the song read from the title (any row that looks like a
+    // video title, also ones YouTube doesn't mark as videos: some search and Discover results)
+    const tries = [];
+    if (a) tries.push({ ...info, name: a.title, artist: a.artists[0] || info.artist, album: a.album || '', dur: a.dur || info.dur });
+    if (!video) tries.push(info);
+    const v = videoSong(info.name, info.artist);
+    tries.push({ ...v, album: '', dur: info.dur, video: true });
+    const seen = new Set();
+    for (const p of tries) {
+      const k = (p.name + '|' + p.artist).toLowerCase();
+      if (seen.has(k) || !p.name) continue;
+      seen.add(k);
+      const j = await fetchLyrics(p);
+      if (j) return j;
+    }
+    return null;
   });
 }
 // "Artist - Song (Official Video) [4K] | Album" by "ArtistVEVO" -> { name: "Song", artist: "Artist" }

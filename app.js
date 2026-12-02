@@ -373,6 +373,22 @@ function setupMain() {
 
   setVol(S.vol, true);
   hDrag($('#vol'), f => setVol(Math.round(f * 100)));
+  // the mouse wheel anywhere over the player (also in mini mode): volume up / down, 5% a notch
+  // (2% with a touchpad's small steps); over the balance slider it moves the balance instead
+  let wheelAcc = 0;
+  $('#w-main').addEventListener('wheel', e => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    wheelAcc += e.deltaY;
+    if (Math.abs(wheelAcc) < 30 && Math.abs(e.deltaY) < 30) return;   // (touchpads: small steps add up)
+    const dir = wheelAcc < 0 ? 1 : -1, step = Math.abs(e.deltaY) >= 50 ? 5 : 2;
+    wheelAcc = 0;
+    if (e.target.closest('#bal')) {
+      bal = Math.max(-100, Math.min(100, bal + dir * 10)); if (Math.abs(bal) < 10) bal = 0; setBal(bal);
+      return showMsg('BALANCE: ' + (bal === 0 ? 'CENTER' : Math.abs(bal) + '% ' + (bal < 0 ? 'LEFT' : 'RIGHT')));
+    }
+    setVol(S.vol + dir * step);
+  }, { passive: false });
   let bal = LS.get('bal', 0); setBal(bal);
   hDrag($('#bal'), f => {
     bal = Math.round(f * 200 - 100); if (Math.abs(bal) < 10) bal = 0; setBal(bal);
@@ -868,7 +884,30 @@ function setupLib() {
     $$('#grid tbody tr[data-i]').forEach(r => r.classList.toggle('sel', L.sel.has(+r.dataset.i)));
   };
   grid.ondblclick = e => { const tr = e.target.closest('tr[data-i]'); if (tr) activateRow(+tr.dataset.i); };
-  $('#tree').onclick = e => { const n = e.target.closest('.node[data-id]'); if (n) openNode(n.dataset.id); };
+  // double-click a playlist (or Liked Songs / Liked music) in the sidebar: plays it from the start.
+  // The first click already opened it, so its songs come from that (no extra requests). (Told
+  // from two clicks on the same item: opening redraws the sidebar, so the browser's own
+  // double-click never fires there.)
+  let lastTreeClick = { id: '', at: 0 };
+  $('#tree').onclick = e => {
+    const n = e.target.closest('.node[data-id]'); if (!n) return;
+    const id = n.dataset.id, now = performance.now();
+    const twice = lastTreeClick.id === id && now - lastTreeClick.at < 450;
+    lastTreeClick = twice ? { id: '', at: 0 } : { id, at: now };
+    if (twice) return treePlay(id);
+    openNode(id);
+  };
+  async function treePlay(id) {
+    if (!/^(pl:|ytpl:)|^(liked|ytliked)$/.test(id)) return;
+    getSelection()?.removeAllRanges();
+    const p = id.startsWith('pl:') && !YT.on ? plById(id.slice(3)) : null;
+    if (p && !(S.me && (p.ownerId === S.me.id || p.collab))) { showMsg('PLAYING ' + p.name.toUpperCase(), 2000); return playBody({ context_uri: p.uri }); }   // (someone else's: all of it, not just the 100 listed)
+    for (let i = 0; i < 150 && (L.view?.node !== id || L.view.loading); i++) await new Promise(r => setTimeout(r, 100));
+    if (L.view?.node !== id) return;
+    if (!L.view.rows.length && !L.view.ctx) return libStatus('This playlist has no songs to play.');
+    L.sel = new Set();
+    libSend(true);
+  }
 }
 function showLogin(reason) {
   $('#login').style.display = ''; $('#libmain').style.display = 'none';
@@ -1211,13 +1250,40 @@ function openShow(sh, node) {
   return loadPaged({ node, kind: 'track', title: sh.name, sub: sh.owner, img: sh.img },
     `/shows/${sh.id}/episodes?limit=50`, e => mapEpisode(e, sh));
 }
-function openPlaylist(p) {
+/* Playlists made by someone else (or by Spotify): Spotify's Web API won't list their songs, so
+   they come from Spotify's public embed page (main.js), up to 100 songs, without album or cover.
+   Kept on this PC while Spotify's version stamp is the same (a day when there's none). */
+async function embedTracks(p) {
+  const key = 'emb:' + p.id, c = await DB.get(key);
+  const snap = plById(p.id)?.snapshot || p.snapshot || '';
+  if (c && (snap ? c.snapshot === snap : Date.now() - c.at < DAY)) return c;
+  const j = await window.desktop?.spotifyEmbed?.(p.id).catch(() => null);
+  if (!j || j.error) { console.log('[embed]', p.id, j?.error); return c || null; }
+  const rows = j.tracks.map((t, i) => {
+    const artists = t.artist.split(/,\s+/).filter(Boolean).map(name => ({ id: undefined, name }));
+    return { type: 'track', uri: t.uri, id: t.uri.split(':')[2], name: t.name, artist: t.artist, artistId: undefined, artists,
+      album: '', dur: t.dur, ctx: p.uri, pos: i, embed: true };
+  });
+  const v = { snapshot: snap, at: Date.now(), rows };
+  if (rows.length) DB.set(key, v);
+  return v;
+}
+async function openPlaylist(p) {
   const mine = S.me && (p.ownerId === S.me.id || p.collab);
   if (!mine) {
-    return setView({
-      node: 'pl:' + p.id, kind: 'track', title: p.name, sub: 'by ' + (p.owner || 'someone else'), img: p.img, ctx: p.uri, rows: [],
-      empty: "Spotify only lets apps list the songs of playlists you made or collaborate on. You can still press Play to hear this one.",
-    });
+    const base = { node: 'pl:' + p.id, kind: 'track', title: p.name, sub: 'by ' + (p.owner || 'someone else'), img: p.img, ctx: p.uri };
+    const none = "Spotify didn't share this playlist's songs (a private playlist can't be listed). You can still press Play to hear it.";
+    if (!window.desktop?.spotifyEmbed) return setView({ ...base, rows: [], empty: none });
+    setView({ ...base, rows: [], loading: true });
+    const view = L.view;
+    const e = await embedTracks(p);
+    if (L.view !== view) return;
+    view.loading = false;
+    if (e?.rows.length) {
+      view.rows = e.rows.slice();
+      if (p.count > e.rows.length) view.sub += ` · first ${e.rows.length} of ${p.count} songs (Spotify shows up to 100 of someone else's playlist; Play plays all of it)`;
+    } else view.empty = none;
+    return renderView();
   }
   return openOwnPlaylist(p);
 }
@@ -1467,6 +1533,7 @@ async function tracksOf(r) {
     if (c && snap && c.snapshot === snap && !c.next) return c.rows.slice();
     url = `/playlists/${r.id}/items?limit=50`; map = (it, pos) => { const t = mapTrack(it.item || it.track, { ctx: r.uri }); if (t) t.pos = pos; return t; };
   }
+  else if (r.type === 'playlist') { const e = await embedTracks(r); return e ? e.rows.slice() : []; }   // (someone else's: up to 100)
   else return [];
   let n = 0;
   while (url && n++ < 20) { const j = await api(url, { bulk: n > 1, cache: r.type === 'album' ? 90 * DAY : 0 }); all.push(...j.items.map((it, i) => map(it, (j.offset || 0) + i)).filter(Boolean)); url = j.next; }
@@ -1530,6 +1597,8 @@ function setZoom(z) {
   document.documentElement.style.setProperty('--z', z); LS.set('zoom', z);
   savePos(); keepVisible(); updateClutter();
 }
+/* a size as a percent of Normal on this monitor (Size > Custom) */
+const zoomPct = z => Math.round(z * (window.devicePixelRatio || 1) * 100);
 /* Size that maps one drawn pixel to exactly N screen pixels (crisp, no blur) on this monitor. */
 const crispZoom = n => +(n / (window.devicePixelRatio || 1)).toFixed(4);
 /* Monitors' usable areas in page coordinates. In the desktop app the page spans every
@@ -1969,9 +2038,14 @@ function mainMenu(e) {
     '-',
     { label: 'Size', sub: () => {
       const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
-      return [['Normal', 1], ['Medium', 2], ['Large', 3]].map(([n, k]) => ({
+      const items = [['Normal', 1], ['Medium', 2], ['Large', 3]].map(([n, k]) => ({
         label: n, check: Math.abs(cur - crispZoom(k)) < 0.01, fn: () => { setZoom(crispZoom(k)); showMsg('SIZE: ' + n.toUpperCase()); },
       }));
+      // Custom: the size you dragged the player's corner to (picking it again goes back to it)
+      const custom = LS.get('zoomCustom'), isCustom = !items.some(i => i.check);
+      const cz = isCustom ? cur : custom;
+      if (cz) items.push({ label: `Custom (${zoomPct(cz)}%)`, check: isCustom, fn: () => { setZoom(cz); showMsg(`SIZE: CUSTOM ${zoomPct(cz)}%`); } });
+      return items;
     } },
     { label: 'Mini mode   (Ctrl+M)', check: MINI.on, fn: () => toggleMini() },
     { label: 'Settings   (Ctrl+P)', sub: settingsItems },
@@ -1986,6 +2060,8 @@ function settingsItems() {
   return [
     { label: 'Music service: ' + (YT.on ? W().name : 'Spotify'), sub: serviceMenu },
     { label: 'Discord activity...', fn: discordSettings },
+    { label: 'Last.fm' + (lfOn() ? ' (scrobbling)' : ''), sub: lastfmItems },
+    { label: 'Hardware acceleration: ' + (!GPUS ? '?' : GPUS.active ? 'on' : 'off') + (GPUS && GPUS.next !== GPUS.active ? ' (changes at restart)' : ''), disabled: !window.desktop?.gpu, sub: gpuItems },
     '-',
     { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
@@ -2133,7 +2209,12 @@ async function fetchLyrics(info) {
     if (r.ok) { const j = await r.json(); if (j.syncedLyrics || j.plainLyrics || j.instrumental) return j; }
   } catch {}
   const find = async p => {
-    const r = await fetch(base + 'search?' + new URLSearchParams(p));
+    let r = await fetch(base + 'search?' + new URLSearchParams(p));
+    // LRCLIB busy ("too many requests"): asked once more after the wait it gives (at most 5 s)
+    if (r.status === 429) {
+      await new Promise(ok => setTimeout(ok, Math.min(5, Number(r.headers.get('retry-after')) || 2) * 1000));
+      r = await fetch(base + 'search?' + new URLSearchParams(p));
+    }
     if (!r.ok) throw new Error('Lyrics service error ' + r.status);
     return (await r.json()).filter(x => x.syncedLyrics || x.plainLyrics || x.instrumental);
   };
@@ -2158,15 +2239,21 @@ async function lyricsForCurrent() {
   box.innerHTML = '<div class="lyr-msg">Looking for lyrics...</div>';
   let j = LYR.cache.get(key);
   if (j === undefined) {
+    // lyrics you picked with Search for this song come first
+    const pick = LS.get('lyrPicks', {})[key];
+    if (pick) j = await fetch('https://lrclib.net/api/get/' + pick.id).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    if (j) j.picked = true;
+  }
+  if (j === undefined || j === null && !LYR.cache.has(key)) {
     try { j = YT.on ? await ytLyrics(t, info) : await fetchLyrics(info); LYR.cache.set(key, j); }
     catch (e) { if (LYR.key === key) box.innerHTML = `<div class="lyr-msg">Could not reach the lyrics service.<br>${esc(e.message)}</div>`; LYR.key = null; return; }
   }
   if (LYR.key !== key) return;
   // where these lyrics came from (YouTube Music mode tries lyrics timed to the exact song first)
-  $('.lyr-src').textContent = j?.limusic ? 'lyrics: synced to this song' : j ? 'lyrics: lrclib.net' : 'lyrics: none found';
+  $('.lyr-src').textContent = j?.limusic ? 'lyrics: synced to this song' : j?.picked ? 'lyrics: lrclib.net (your pick)' : j ? 'lyrics: lrclib.net' : 'lyrics: none found';
   $('.lyr-src').title = j?.limusic ? 'Lyrics timed to this exact song on YouTube Music'
-    : j ? 'From LRCLIB (lrclib.net)' : 'No lyrics were found for this song';
-  if (!j) { box.innerHTML = '<div class="lyr-msg">No lyrics found for this song.</div>'; return; }
+    : j?.picked ? 'From LRCLIB (lrclib.net), picked by you with Search' : j ? 'From LRCLIB (lrclib.net)' : 'No lyrics were found for this song';
+  if (!j) { box.innerHTML = '<div class="lyr-msg">No lyrics found for this song.<br>Press <b>Search</b> below to look for them yourself.</div>'; return; }
   if (j.instrumental) { box.innerHTML = '<div class="lyr-msg">♪ Instrumental ♪</div>'; return; }
   const synced = j.limusic || parseLRC(j.syncedLyrics);
   if (synced.length) {
@@ -2257,12 +2344,56 @@ function setupLyrics() {
   $('#lyr-early').onclick = () => off(-500);
   $('#lyr-late').onclick = () => off(500);
   off(0);
-  $('#lyr-retry').onclick = () => { if (S.track) LYR.cache.delete(S.track.uri); LYR.key = null; lyricsForCurrent(); };
+  $('#lyr-retry').onclick = e => searchLyrics(e);
   $('#lyr-theme').onclick = () => {
     const i = LYR_THEMES.findIndex(([k]) => k === LS.get('lyrTheme', 'green'));
     setLyricsTheme(LYR_THEMES[(i + 1) % LYR_THEMES.length][0]);
   };
   setLyricsTheme(LS.get('lyrTheme', 'green'), true);
+}
+/* Search (lyrics window): you type the song and artist (filled in from what plays, video titles
+   already cleaned), LRCLIB's matches show as a menu (synced first, the closest length first), and
+   the one you pick shows right away and is kept for that song (Soranix uses it from then on).
+   "Use the automatic lyrics" forgets the pick. One LRCLIB search per press, no Spotify requests. */
+async function searchLyrics(e) {
+  const t = S.track;
+  if (!t) return showMsg('PLAY A SONG FIRST', 1500);
+  const key = t.uri, at = { clientX: e?.clientX ?? 200, clientY: e?.clientY ?? 200 };
+  let name = t.name || '', artist = t.artists?.[0]?.name || '';
+  if (YT.on) { const row = S.now.find(x => x.id === t.id) || t; if (YT.svc === 'sc' || isVideoRow(row) || / [-–—] |\(|\[/.test(name)) ({ name, artist } = videoSong(name, artist)); }
+  else name = cleanTitle(name);
+  const r = await winDialog({ title: 'SEARCH LYRICS', ok: 'Search', message: 'Type the song and artist, then pick the right lyrics from the list.',
+    fields: [{ label: 'Song', value: name }, { label: 'Artist', value: artist, placeholder: 'optional' }] });
+  if (!r || !String(r[0]).trim()) return;
+  const [song, who] = [String(r[0]).trim(), String(r[1] || '').trim()];
+  showMsg('SEARCHING LYRICS...', 1500);
+  let list;
+  try {
+    const q = who ? { track_name: song, artist_name: who } : { q: song };
+    list = await (await fetch('https://lrclib.net/api/search?' + new URLSearchParams(q))).json();
+    if (who && !list.length) list = await (await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ q: `${who} ${song}` }))).json();
+  } catch { return showMsg('COULD NOT REACH THE LYRICS SERVICE', 2500); }
+  list = (list || []).filter(x => x.syncedLyrics || x.plainLyrics || x.instrumental);
+  const sec = (S.dur || 0) / 1000;
+  list.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || (Math.abs(a.duration - sec) - Math.abs(b.duration - sec)));
+  const picks = LS.get('lyrPicks', {});
+  const items = list.slice(0, 15).map(x => ({
+    label: `${x.artistName} - ${x.trackName}${x.albumName && x.albumName !== x.trackName ? ` [${x.albumName.slice(0, 40)}]` : ''}  (${fmt(x.duration * 1000)}${x.syncedLyrics ? ', synced' : x.instrumental ? ', instrumental' : ', plain'})`,
+    check: picks[key]?.id === x.id,
+    fn: () => {
+      const p = LS.get('lyrPicks', {}); p[key] = { id: x.id, at: Date.now() };
+      // (the 300 newest picks are kept)
+      LS.set('lyrPicks', Object.fromEntries(Object.entries(p).sort((a, b) => b[1].at - a[1].at).slice(0, 300)));
+      if (S.track?.uri === key) { LYR.cache.set(key, { ...x, picked: true }); LYR.key = null; lyricsForCurrent(); }
+      showMsg('LYRICS SAVED FOR THIS SONG', 1500);
+    },
+  }));
+  if (!items.length) items.push({ label: `No lyrics found for "${song}"${who ? ' by ' + who : ''}`, disabled: true });
+  if (picks[key]) items.push('-', { label: 'Use the automatic lyrics again', fn: () => {
+    const p = LS.get('lyrPicks', {}); delete p[key]; LS.set('lyrPicks', p);
+    LYR.cache.delete(key); LYR.key = null; lyricsForCurrent();
+  } });
+  openMenu(at, items);
 }
 /* lyrics themes: Green (the original), Player (the player's own LCD display and pixel font)
    and Sunset. Switching re-draws the saved lyrics, so it costs no requests. */
@@ -2419,12 +2550,12 @@ async function playlistTracks(p) {
 function playlistMenu(e, p) {
   e.preventDefault?.(); e.stopPropagation?.();
   const mine = !!S.me && p.ownerId === S.me.id;
-  const canList = mine || !!p.collab;
+  const canList = mine || !!p.collab || !!window.desktop?.spotifyEmbed;   // (someone else's: its first 100 songs)
   const inLib = !!plById(p.id);
   const noList = "Spotify only lets apps read songs from playlists you made or collaborate on";
   const items = [
     { label: 'Play', key: 'Enter', fn: async () => {
-      if (!canList) return playBody({ context_uri: p.uri });
+      if (!mine && !p.collab) return playBody({ context_uri: p.uri });   // (someone else's: all of it, not just the 100 listed)
       const t = await playlistTracks(p); if (t.length) playList(t, 0);
     } },
     { label: 'Add to queue', key: 'Q', disabled: !canList, fn: async () => { const t = await playlistTracks(p); if (t.length) addToQueue(t); } },
@@ -2906,6 +3037,39 @@ function setupResizing() {
   };
   pmv.start = () => { pw0 = z.offsetWidth; ph0 = list.offsetHeight; };
   dragResize(grip, pmv, () => saveSize('pl', z.offsetWidth, list.offsetHeight));
+  // the player: the same grip in its corner scales Soranix (like Size in the menu, but any size):
+  // every window grows with it and keeps its place next to the player, so docked windows stay
+  // docked. Let go near Normal / Medium / Large / 4x and it snaps to that crisp size.
+  const mz = $('#w-main .zoom');
+  const mgrip = document.createElement('div'); mgrip.className = 'plgrip maingrip'; mgrip.title = 'Drag to resize the player'; mz.appendChild(mgrip);
+  const zNow = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
+  let zb = null;
+  const zApply = z => {
+    const k = z / zb.z;
+    for (const [w, l, t] of zb.wins) { w.style.left = Math.round(zb.ax + (l - zb.ax) * k) + 'px'; w.style.top = Math.round(zb.ay + (t - zb.ay) * k) + 'px'; }
+    document.documentElement.style.setProperty('--z', z);
+  };
+  const mmv = (dx, dy) => {
+    const r = Math.max((zb.w + dx) / zb.w, (zb.h + dy) / zb.h);
+    zb.cur = Math.min(crispZoom(5), Math.max(crispZoom(1), +(zb.z * r).toFixed(4)));
+    zApply(zb.cur);
+  };
+  mmv.start = () => {
+    const m = winEl('main');
+    zb = { z: zNow(), ax: m.offsetLeft, ay: m.offsetTop, w: mz.offsetWidth * zNow(), h: mz.offsetHeight * zNow(),
+      wins: WINS.map(k => winEl(k)).filter(Boolean).map(w => [w, parseFloat(w.style.left) || w.offsetLeft, parseFloat(w.style.top) || w.offsetTop]) };
+    zb.cur = zb.z;
+  };
+  dragResize(mgrip, mmv, () => {
+    if (!zb) return;
+    const near = [1, 2, 3, 4, 5].map(crispZoom).find(c => Math.abs(zb.cur - c) / c < 0.04);
+    if (near) zApply(near);
+    const z = near || zb.cur;
+    LS.set('zoom', z); zb = null;
+    if (![1, 2, 3].some(k => Math.abs(z - crispZoom(k)) < 0.01)) LS.set('zoomCustom', z);   // (Size > Custom in the menu)
+    keepVisible(); updateClutter(); reportPlayer();
+    showMsg(near ? 'SIZE: ' + ({ 1: 'NORMAL', 2: 'MEDIUM', 3: 'LARGE', 4: '4X', 5: '5X' })[Math.round(near * (window.devicePixelRatio || 1))] : 'SIZE: CUSTOM ' + zoomPct(z) + '%', 1200);
+  });
   // queue: same classic grip
   {
     const qz = $('#w-qu .zoom'), ql = $('#qu-list');
@@ -3140,7 +3304,11 @@ async function ensureMilkdrop() {
   cv.width = Math.round(w * devicePixelRatio); cv.height = Math.round(h * devicePixelRatio);
   // Butterchurn draws in real screen pixels: give it the canvas's pixel size
   try { MD.vis = bc.createVisualizer(ctx, cv, { width: cv.width, height: cv.height, pixelRatio: 1, textureRatio: 1 }); }
-  catch (e) { msg.textContent = 'Your graphics card did not start WebGL: ' + e.message; return false; }
+  catch (e) {
+    msg.textContent = GPUS && !GPUS.active ? 'MilkDrop needs hardware acceleration, which is off: turn it on in Settings > Hardware acceleration.'
+      : 'Your graphics card did not start WebGL: ' + e.message;
+    return false;
+  }
   if (AUD.src) MD.vis.connectAudio(AUD.src); else MD.vis.connectAudio(MD.fake = fakeAudio(ctx));
   MD.size = w + 'x' + h;
   msg.textContent = '';
@@ -3500,6 +3668,180 @@ async function discordSettings() {
   showMsg('DISCORD APP IDS SAVED', 1800);
   DCA.last = ''; DCA.warned = ''; DCA.cleared = false;
   if (DCA.on) dcUpdate(true);
+}
+
+/* ------------------------------------------------------------------ hardware acceleration
+   Settings > Hardware acceleration: Automatic (off on old graphics, a missing or pre-2017 driver,
+   or after the graphics part crashed twice; main.js decides), Always on, Always off. Soranix
+   draws with the graphics card when it's on; off draws without it (slower, no MilkDrop) but fixes
+   white flashing on graphics that can't handle the see-through layer. A change needs a restart. */
+let GPUS = null;
+const gpuRefresh = () => window.desktop?.gpu?.('get').then(g => { GPUS = g; }).catch(() => {});
+gpuRefresh();
+window.desktop?.onGpu?.(async m => {
+  if (m?.type !== 'auto-off') return;
+  await gpuRefresh();
+  if (await winConfirm(`Soranix's graphics part stopped working twice in a few minutes, which can make the screen flash white.\n\nHardware acceleration is now off from the next start (Settings > Hardware acceleration). Restart Soranix now?`,
+    { title: 'HARDWARE ACCELERATION', ok: 'Restart now', cancel: 'Later' })) window.desktop.gpu('restart');
+});
+function gpuItems() {
+  const g = GPUS || {};
+  const why = g.auto?.off ? `off: ${g.auto.reason}` : 'on: your graphics are fine';
+  const set = async mode => {
+    await window.desktop.gpu('set', mode); await gpuRefresh();
+    if (GPUS.next === GPUS.active) return showMsg('HARDWARE ACCELERATION: ' + ({ auto: 'AUTOMATIC', on: 'ON', off: 'OFF' })[mode], 1800);
+    if (await winConfirm(`Hardware acceleration will be ${GPUS.next ? 'on' : 'off'} after Soranix restarts.\n\n` +
+      (GPUS.next ? 'Soranix draws with the graphics card: smoother, and MilkDrop works.' : 'Soranix draws without the graphics card: fixes white flashing on old graphics, but it uses more of the processor and MilkDrop runs slower.') +
+      '\n\nRestart now?', { title: 'HARDWARE ACCELERATION', ok: 'Restart now', cancel: 'Later' })) window.desktop.gpu('restart');
+  };
+  return [
+    { label: `Now ${g.active ? 'on' : 'off'}${g.name ? ' - ' + g.name : ''}`, disabled: true },
+    '-',
+    { label: `Automatic (${why})`, check: g.mode === 'auto', fn: () => set('auto') },
+    { label: 'Always on', check: g.mode === 'on', fn: () => set('on') },
+    { label: 'Always off (fixes white flashing on old graphics)', check: g.mode === 'off', fn: () => set('off') },
+  ];
+}
+
+/* ------------------------------------------------------------------ Last.fm scrobbling
+   Songs you play (Spotify, YouTube Music, SoundCloud) are added to your Last.fm profile, like
+   Last.fm's own scrobbler: "now playing" when a song starts, and a scrobble once you've heard half
+   of it or 4 minutes (songs under 30 s don't count; podcasts never). Time is counted only while
+   it plays, so seeking doesn't count. Scrobbles Last.fm couldn't take (offline, Last.fm down)
+   wait on this PC and go with the next ones (50 at a time). YouTube videos are sent as their song
+   (the audio track found for them, or the song read from the title). No Spotify requests.
+   LF_APP: a Last.fm API account built into Soranix (empty: each user makes their own in
+   Settings > Last.fm). */
+const LF_APP = { key: '', secret: '' };
+const LF = { cfg: LS.get('lastfm', {}), play: null, busy: false, warned: '', retryAt: 0 };
+const lfKeys = () => (LF.cfg.key && LF.cfg.secret ? { key: LF.cfg.key, secret: LF.cfg.secret } : LF_APP);
+const lfOn = () => !!(LF.cfg.on && LF.cfg.sk && lfKeys().key && window.desktop?.lastfm);
+function lfSong(t) {
+  if (!t || t.type === 'episode' || /:episode:/.test(t.uri || '')) return null;
+  let track = t.name || '', artist = (t.artists || [])[0]?.name || '', album = t.album?.name || '';
+  if (YT.on && YT.svc === 'ytm') {
+    const row = S.now.find(x => x.id === t.id) || { id: t.id, name: track, artist };
+    const audio = YT.audioOf?.[row.id];
+    if (audio?.title) { track = audio.title; artist = audio.artists?.[0] || artist; album = audio.album || ''; }
+    else if (isVideoRow(row)) { const v = videoSong(track, artist); track = v.name; artist = v.artist; album = ''; }
+  } else if (YT.on && YT.svc === 'sc' && / [-–—] /.test(track)) {
+    // SoundCloud uploads are often "Artist - Song" under the uploader's name
+    const v = videoSong(track, artist); track = v.name; artist = v.artist;
+  }
+  track = track.trim(); artist = artist.trim();
+  return track && artist ? { track, artist, album: album.trim(), dur: S.dur || t.duration_ms || 0 } : null;
+}
+function lfTick() {
+  const t = S.track, song = t && !S.stopped ? lfSong(t) : null;
+  const id = song ? `${t.uri || t.id}|${song.track}` : '';
+  const pos = curPos(), now = performance.now();
+  let p = LF.play;
+  // a new play: another song, or the same one from the start again (repeat) after most of it
+  if (id && (!p || p.id !== id || (p.lastPos > 30000 && pos < 15000 && pos < p.lastPos - 30000))) {
+    p = LF.play = { id, song, start: Math.floor(Date.now() / 1000), heard: 0, last: now, lastPos: pos, sent: false, np: false };
+  }
+  if (!p) return;
+  if (p.id === id) {
+    if (!S.paused) p.heard += Math.min(now - p.last, 3000);
+    p.lastPos = pos;
+  }
+  p.last = now;
+  if (!lfOn() || p.id !== id) return;
+  if (!S.paused && !p.np) { p.np = true; lfCall('nowplaying', { song: p.song }); }
+  if (!p.sent && p.song.dur >= 30000 && p.heard >= Math.min(p.song.dur / 2, 240000)) {
+    p.sent = true;
+    const q = LS.get('lastfmQueue', []);
+    q.push({ ...p.song, timestamp: p.start });
+    LS.set('lastfmQueue', q.slice(-500));
+    LF.retryAt = 0; lfFlush();
+  }
+}
+setInterval(lfTick, 1000);
+setInterval(() => lfFlush(), 60000);
+const LF_SAY = {
+  'bad-key': 'LAST.FM: THE API KEY OR SECRET ISN\'T RIGHT - CHECK SETTINGS > LAST.FM',
+  9: 'LAST.FM SIGNED YOU OUT - CONNECT AGAIN IN SETTINGS > LAST.FM',
+  10: 'LAST.FM DIDN\'T ACCEPT THE API KEY - CHECK SETTINGS > LAST.FM',
+  13: 'LAST.FM DIDN\'T ACCEPT THE SHARED SECRET - CHECK SETTINGS > LAST.FM',
+  26: 'LAST.FM SUSPENDED THIS API KEY - MAKE A NEW ONE IN SETTINGS > LAST.FM',
+};
+async function lfCall(fn, args) {
+  const r = await window.desktop.lastfm(fn, { ...lfKeys(), sk: LF.cfg.sk, ...args }).catch(e => ({ error: 'net', message: e.message }));
+  if (r?.error && LF_SAY[r.error]) {
+    if (r.error === 9) { LF.cfg.sk = ''; LF.cfg.user = ''; LS.set('lastfm', LF.cfg); }
+    if (LF.warned !== String(r.error)) { LF.warned = String(r.error); showMsg(LF_SAY[r.error], 5000); }
+  } else if (!r?.error) LF.warned = '';
+  return r;
+}
+async function lfFlush() {
+  if (LF.busy || !lfOn() || Date.now() < LF.retryAt) return;
+  const q = LS.get('lastfmQueue', []);
+  if (!q.length) return;
+  LF.busy = true;
+  const batch = q.slice(0, 50);
+  const r = await lfCall('scrobble', { items: batch });
+  LF.busy = false;
+  if (r?.error) {
+    // offline / Last.fm busy: kept for later; a problem with the key or login: kept until fixed
+    LF.retryAt = Date.now() + (r.error === 'net' || r.error === 11 || r.error === 16 || r.error === 29 ? 2 * 60000 : 15 * 60000);
+    console.log('[lastfm] scrobble failed', r.error, r.message);
+    return;
+  }
+  const left = LS.get('lastfmQueue', []).slice(batch.length);
+  LS.set('lastfmQueue', left);
+  console.log('[lastfm] scrobbled', batch.length, r.scrobbles?.['@attr'] || '');
+  if (left.length) setTimeout(() => lfFlush(), 2000);
+}
+function lfToggle() {
+  if (!window.desktop?.lastfm) return showMsg('LAST.FM NEEDS THE DESKTOP APP', 2500);
+  if (!LF.cfg.sk) return lastfmSettings();
+  LF.cfg.on = !LF.cfg.on; LS.set('lastfm', LF.cfg);
+  showMsg(LF.cfg.on ? 'LAST.FM SCROBBLING: ON' : 'LAST.FM SCROBBLING: OFF', 1800);
+  if (LF.cfg.on) { if (LF.play) LF.play.np = false; LF.retryAt = 0; lfFlush(); }
+}
+function lastfmItems() {
+  const items = [{ label: 'Scrobble my songs to Last.fm', check: lfOn(), fn: lfToggle }];
+  items.push(LF.cfg.sk
+    ? { label: `Connected as ${LF.cfg.user || '?'}: disconnect`, fn: () => { Object.assign(LF.cfg, { sk: '', user: '', on: false }); LS.set('lastfm', LF.cfg); showMsg('LAST.FM DISCONNECTED', 1800); } }
+    : { label: 'Connect to Last.fm...', fn: lastfmSettings });
+  if (LF.cfg.user) items.push({ label: 'Open my Last.fm profile', fn: () => window.open(`https://www.last.fm/user/${encodeURIComponent(LF.cfg.user)}`) });
+  const waiting = LS.get('lastfmQueue', []).length;
+  if (waiting) items.push({ label: `${waiting} scrobble${waiting > 1 ? 's' : ''} waiting: send now`, disabled: !lfOn(), fn: () => { LF.retryAt = 0; lfFlush(); } });
+  return items;
+}
+async function lastfmSettings() {
+  if (!window.desktop?.lastfm) return showMsg('LAST.FM NEEDS THE DESKTOP APP', 2500);
+  let keys = lfKeys();
+  if (!LF_APP.key || LF.cfg.key) {
+    const r = await winDialog({ title: 'LAST.FM', wide: true, ok: 'Connect',
+      message: 'Soranix can add the songs you play to your Last.fm profile (scrobbling). It needs a Last.fm API account, made once:\n\n' +
+        '1. Sign in on last.fm, then open last.fm/api/account/create.\n' +
+        '2. Application name: Soranix. Description: anything. Leave the callback URL empty, then Submit.\n' +
+        '3. Copy the API key and the Shared secret into the boxes below.\n\n' +
+        'After Connect, Last.fm opens in your browser: press Yes, allow access, then come back here.',
+      fields: [
+        { label: 'API key', value: LF.cfg.key || '', placeholder: '32 letters and numbers' },
+        { label: 'Shared secret', value: LF.cfg.secret || '', placeholder: '32 letters and numbers' },
+      ] });
+    if (!r) return;
+    const clean = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    keys = { key: clean(r[0]), secret: clean(r[1]) };
+    if (keys.key.length !== 32 || keys.secret.length !== 32) return showMsg(LF_SAY['bad-key'], 5000);
+    Object.assign(LF.cfg, keys); LS.set('lastfm', LF.cfg);
+  }
+  const start = await window.desktop.lastfm('start', keys).catch(e => ({ error: 'net', message: e.message }));
+  if (start?.error) return showMsg(LF_SAY[start.error] || `LAST.FM: ${start.message || start.error}`.toUpperCase(), 5000);
+  const done = await winDialog({ title: 'LAST.FM', ok: 'Done',
+    message: 'Last.fm opened in your browser. Press "Yes, allow access" there, then press Done here.' });
+  if (!done) return;
+  const fin = await window.desktop.lastfm('finish', { ...keys, token: start.token }).catch(e => ({ error: 'net', message: e.message }));
+  if (fin?.error || !fin?.sk) {
+    return showMsg(fin?.error === 14 ? 'LAST.FM: ACCESS WASN\'T ALLOWED YET - TRY CONNECT AGAIN' : `LAST.FM: ${fin?.message || fin?.error || 'NO LOGIN'}`.toUpperCase(), 5000);
+  }
+  Object.assign(LF.cfg, { sk: fin.sk, user: fin.user, on: true }); LS.set('lastfm', LF.cfg);
+  LF.warned = ''; LF.retryAt = 0; if (LF.play) LF.play.np = false;
+  showMsg(`LAST.FM: CONNECTED AS ${String(fin.user || '').toUpperCase()} - SCROBBLING ON`, 3500);
+  lfFlush();
 }
 
 /* ------------------------------------------------------------------ mini mode

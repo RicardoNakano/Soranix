@@ -575,6 +575,7 @@ html.desktop .win{filter:drop-shadow(0 3px 6px #0007)}
 .win.minibar .main-body{display:none}
 .win.minibar .mini-body{display:block}
 body.mini-mode .win:not(#w-main):not(.dlg){display:none!important}
+body.mini-mode .maingrip{display:none}
 .mini-body > *{position:absolute}
 .mini-time{left:5px;top:3px;width:30px;height:11px;background:#000;color:#00e000;font:7px/11px var(--font);text-align:center;cursor:pointer;line-height:0;padding-top:3px;box-sizing:border-box}
 .mini-marq{left:38px;top:3px;width:104px;height:11px;background:#000;overflow:hidden;white-space:nowrap;cursor:default}

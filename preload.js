@@ -32,6 +32,13 @@ contextBridge.exposeInMainWorld('desktop', {
   scapi: (fn, args) => ipcRenderer.invoke('scapi', fn, args || []),
   // Discord: the "Listening to ..." activity (app id of the service, and what to show; none = off)
   discord: (appId, activity) => ipcRenderer.invoke('discord', appId || '', activity || null),
+  // Last.fm scrobbling: sign-in (start / finish), now playing and scrobbles, signed in main
+  lastfm: (fn, args) => ipcRenderer.invoke('lastfm', fn, args || {}),
+  // songs of a Spotify playlist made by someone else (Spotify's public embed page, up to 100)
+  spotifyEmbed: id => ipcRenderer.invoke('spotify-embed', id),
+  // Settings > Hardware acceleration (get / set auto|on|off / restart), and its news (auto-off)
+  gpu: (fn, arg) => ipcRenderer.invoke('gpu', fn || 'get', arg),
+  onGpu: cb => ipcRenderer.on('gpu-event', (_e, m) => cb(m)),
   // YouTube Music mode: lyrics from Limusic's lyrics service, by video id
   limusicLyrics: id => ipcRenderer.invoke('limusic-lyrics', id),
   // Settings > Global hotkeys (Ctrl+Alt+Space / arrows anywhere); answers the ones it couldn't take

@@ -106,6 +106,83 @@ function isOurServer() {
 if (process.env.SORANIX_DEBUG) app.commandLine.appendSwitch('remote-debugging-port', '9229');
 
 // a music player keeps running at full speed in the background
+// ---------------------------------------------------------------- hardware acceleration
+// Soranix draws every window on one see-through layer, with the graphics card. On old graphics
+// (or a broken driver) that can flash white or crash the graphics part, so it can draw without
+// the graphics card instead (Settings > Hardware acceleration: Automatic / On / Off). Automatic
+// turns it off for: no real graphics driver, a driver from before 2017, Intel graphics older
+// than 2015, or the graphics part crashing twice in 10 minutes (a card Chromium itself blocks is
+// drawn without it anyway)
+// (that one until the driver changes). It has to be decided before Soranix starts drawing, so
+// the choice is kept in gpu.json and a change takes effect at the next start.
+const GPU_FILE = path.join(app.getPath('userData'), 'gpu.json');
+const GPU = (() => { try { return JSON.parse(fs.readFileSync(GPU_FILE, 'utf8')) || {}; } catch { return {}; } })();
+if (!['auto', 'on', 'off'].includes(GPU.mode)) GPU.mode = 'auto';
+const saveGpu = () => { try { fs.mkdirSync(path.dirname(GPU_FILE), { recursive: true }); fs.writeFileSync(GPU_FILE, JSON.stringify(GPU, null, 1)); } catch {} };
+const gpuWantOff = () => GPU.mode === 'off' || (GPU.mode === 'auto' && !!GPU.auto?.off);
+const GPU_OFF_NOW = gpuWantOff() || app.commandLine.hasSwitch('disable-gpu');
+if (GPU_OFF_NOW) app.disableHardwareAcceleration();
+// what Automatic thinks of this PC's graphics (after start: Electron only tells then)
+async function gpuJudge() {
+  const info = await app.getGPUInfo('basic').catch(() => null);
+  const devs = (info?.gpuDevice || []).filter(d => d.vendorId);
+  const real = devs.filter(d => d.vendorId !== 0x1414);   // (0x1414: Microsoft's stand-in when there's no driver)
+  const d = real[0];
+  const name = d ? (d.deviceString || `graphics ${d.vendorId.toString(16)}:${d.deviceId.toString(16)}`) : 'Microsoft Basic Display Adapter';
+  let reason = '';
+  if (!d) reason = 'no graphics driver is installed';
+  else {
+    // a Windows driver's first number grows with each driver generation: 24 = 2017
+    const major = parseInt(String(d.driverVersion || '').split('.')[0], 10);
+    if (major && major < 24) reason = `the graphics driver is from before 2017 (${d.driverVersion})`;
+    else if (d.vendorId === 0x8086 && d.deviceId < 0x1600) reason = 'Intel graphics from before 2015';
+  }
+  return { off: !!reason, reason, name, gpu: d ? `${d.vendorId}:${d.deviceId}:${d.driverVersion}` : 'none' };
+}
+// at start: (re)judged when the graphics card or driver is new to Soranix; if Automatic now
+// decides otherwise than this start was made with, Soranix restarts once, before any window
+async function gpuStartCheck() {
+  const j = await gpuJudge();
+  GPU.name = j.name;
+  if (GPU.auto?.gpu !== j.gpu) { GPU.auto = { off: j.off, reason: j.reason, gpu: j.gpu, at: Date.now() }; saveGpu(); }
+  else saveGpu();
+  if (GPU.mode === 'auto' && gpuWantOff() !== GPU_OFF_NOW && !app.commandLine.hasSwitch('disable-gpu') && !process.argv.includes('--gpu-checked')) {
+    console.log('[gpu] automatic:', GPU.auto.off ? 'off (' + GPU.auto.reason + ')' : 'on', '- restarting');
+    app.relaunch({ args: process.argv.slice(1).concat('--gpu-checked') });
+    app.exit(0);
+    return false;
+  }
+  console.log('[gpu]', GPU_OFF_NOW ? 'off' : 'on', '-', GPU.mode, GPU.auto?.reason || '', '-', j.name);
+  return true;
+}
+// the graphics part crashing: noted (last 10), and with Automatic, twice in 10 minutes turns it
+// off from the next start (the player is told, to offer a restart)
+const gpuCrashes = [];
+let gpuQuitting = false;
+app.on('before-quit', () => { gpuQuitting = true; });
+app.on('child-process-gone', (_e, d) => {
+  if (d.type !== 'GPU' || d.reason === 'clean-exit' || gpuQuitting) return;
+  const now = Date.now();
+  gpuCrashes.push(now);
+  GPU.crashes = (GPU.crashes || []).concat({ at: now, reason: d.reason, code: d.exitCode }).slice(-10);
+  console.log('[gpu] the graphics part stopped:', d.reason, d.exitCode);
+  const recent = gpuCrashes.filter(t => now - t < 10 * 60000).length;
+  if (GPU.mode === 'auto' && !GPU_OFF_NOW && recent >= 2 && !GPU.auto?.off) {
+    GPU.auto = { ...(GPU.auto || {}), off: true, reason: `the graphics part crashed ${recent} times`, crash: true, at: now };
+    try { if (win && !win.isDestroyed()) win.webContents.send('gpu-event', { type: 'auto-off', reason: GPU.auto.reason }); } catch {}
+  }
+  saveGpu();
+});
+ipcMain.handle('gpu', (_e, fn, arg) => {
+  if (fn === 'set' && ['auto', 'on', 'off'].includes(arg)) { GPU.mode = arg; saveGpu(); }
+  if (fn === 'restart') {
+    app.relaunch({ args: process.argv.slice(1).filter(a => a !== '--gpu-checked') });
+    app.quit(); setTimeout(() => app.exit(0), 3000);
+    return true;
+  }
+  return { mode: GPU.mode, active: app.isHardwareAccelerationEnabled(), next: !gpuWantOff(), auto: GPU.auto || null, name: GPU.name || '', crashes: (GPU.crashes || []).length };
+});
+
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
@@ -138,6 +215,7 @@ app.on('window-all-closed', () => app.quit());
 app.on('activate', () => { if (host && host.isMinimized()) host.restore(); if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
 
 app.whenReady().then(async () => {
+  if (!(await gpuStartCheck())) return;   // (Automatic changed its mind: restarting)
   // macOS keeps a small menu so Cmd+Q and copy / paste (Spotify login) work; elsewhere none
   Menu.setApplicationMenu(IS_MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
   // Spotify says how long to wait in a "Retry-After" header, but browsers hide it from the
@@ -831,6 +909,76 @@ app.whenReady().then(async () => {
     try { DC.sock.write(dcFrame(1, { cmd: 'SET_ACTIVITY', args: { pid: process.pid, activity: activity || null }, nonce: String(Date.now()) })); }
     catch { dcClose(); return 'no-discord'; }
     return 'ok';
+  });
+
+  // ---------------------------------------------------------------- Last.fm
+  // Scrobbling: the songs you play (any service) are added to your Last.fm profile. Last.fm's
+  // desktop sign-in: a token, which you allow on last.fm in your browser, becomes a session key
+  // (kept by the page with the API key). Every call is signed with the API secret (md5 of the
+  // sorted parameters, as Last.fm asks). Only song, artist, album, length and time are sent.
+  const LFM_API = 'https://ws.audioscrobbler.com/2.0/';
+  ipcMain.handle('lastfm', async (_e, fn, a = {}) => {
+    const key = String(a.key || '').trim(), secret = String(a.secret || '').trim();
+    if (!/^[0-9a-f]{32}$/i.test(key) || !/^[0-9a-f]{32}$/i.test(secret)) return { error: 'bad-key' };
+    const call = async (method, params, post) => {
+      const p = { ...params, method, api_key: key };
+      for (const k of Object.keys(p)) if (p[k] === undefined || p[k] === null || p[k] === '') delete p[k]; else p[k] = String(p[k]);
+      p.api_sig = require('crypto').createHash('md5').update(Object.keys(p).sort().map(k => k + p[k]).join('') + secret, 'utf8').digest('hex');
+      p.format = 'json';   // (not part of the signature)
+      const body = new URLSearchParams(p);
+      const r = await fetch(post ? LFM_API : LFM_API + '?' + body, post
+        ? { method: 'POST', body, headers: { 'User-Agent': 'Soranix/' + app.getVersion() } }
+        : { headers: { 'User-Agent': 'Soranix/' + app.getVersion() } });
+      const j = await r.json().catch(() => null);
+      if (!j) return { error: 'net', message: 'HTTP ' + r.status };
+      return j.error ? { error: j.error, message: j.message || '' } : j;
+    };
+    try {
+      if (fn === 'start') {
+        const j = await call('auth.getToken', {}, false);
+        if (j.error) return j;
+        openLink(`https://www.last.fm/api/auth/?api_key=${key}&token=${encodeURIComponent(j.token)}`);
+        return { token: j.token };
+      }
+      if (fn === 'finish') {
+        const j = await call('auth.getSession', { token: a.token }, false);
+        return j.error ? j : { sk: j.session?.key, user: j.session?.name };
+      }
+      const sk = String(a.sk || '');
+      if (fn === 'nowplaying') {
+        const s = a.song || {};
+        return await call('track.updateNowPlaying', { sk, artist: s.artist, track: s.track, album: s.album, duration: s.dur ? Math.round(s.dur / 1000) : '' }, true);
+      }
+      if (fn === 'scrobble') {
+        const p = { sk };
+        (a.items || []).slice(0, 50).forEach((s, i) => Object.assign(p, {
+          [`artist[${i}]`]: s.artist, [`track[${i}]`]: s.track, [`album[${i}]`]: s.album,
+          [`timestamp[${i}]`]: s.timestamp, [`duration[${i}]`]: s.dur ? Math.round(s.dur / 1000) : '' }));
+        return await call('track.scrobble', p, true);
+      }
+      return { error: 'unknown' };
+    } catch (e) { return { error: 'net', message: e.message }; }
+  });
+
+  // ---------------------------------------------------------------- playlists made by others
+  // Spotify's Web API lists the songs only of playlists you made or collaborate on. Playlists made
+  // by someone else (or by Spotify) are read from Spotify's public embed player page instead (the
+  // widget websites show), which lists up to 100 songs. No Web API request, no login sent.
+  ipcMain.handle('spotify-embed', async (_e, id) => {
+    if (!/^[A-Za-z0-9]{22}$/.test(String(id))) return { error: 'bad-id' };
+    try {
+      const ua = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
+      const r = await fetch('https://open.spotify.com/embed/playlist/' + id, { headers: { 'User-Agent': ua, 'Accept-Language': 'en' } });
+      if (!r.ok) return { error: 'HTTP ' + r.status };
+      const m = /<script id="__NEXT_DATA__" type="application\/json">(.+?)<\/script>/s.exec(await r.text());
+      const e = m && JSON.parse(m[1]).props?.pageProps?.state?.data?.entity;
+      if (!Array.isArray(e?.trackList)) return { error: 'none' };
+      return {
+        name: e.name || '', owner: e.subtitle || '', img: e.coverArt?.sources?.[0]?.url || '',
+        tracks: e.trackList.filter(t => t && t.entityType === 'track' && /^spotify:track:[A-Za-z0-9]{22}$/.test(t.uri))
+          .map(t => ({ uri: t.uri, name: String(t.title || ''), artist: String(t.subtitle || ''), dur: +t.duration || 0, playable: t.isPlayable !== false })),
+      };
+    } catch (err) { return { error: err.message }; }
   });
 
   // ---------------------------------------------------------------- updates
