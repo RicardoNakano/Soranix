@@ -142,7 +142,9 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node scripts/smoke-test.js windows node_modules/electron/dist/electron.exe .
+      - run: node node_modules/electron/install.js
+      # (--gpu-checked: this machine has no graphics card, which would restart Soranix once)
+      - run: node scripts/smoke-test.js windows node_modules/electron/dist/electron.exe . --gpu-checked
 
   release:
     needs: [build, windows]
