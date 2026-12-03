@@ -85,3 +85,5 @@ appImage:
 
 deb:
   packageCategory: sound
+  # (pulseaudio-utils: lower music while someone talks)
+  recommends: [libappindicator3-1, pulseaudio-utils]

@@ -132,8 +132,20 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
 
+  # the same code still has to start on Windows (the Windows packages are built with publish.ps1)
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node scripts/smoke-test.js windows node_modules/electron/dist/electron.exe .
+
   release:
-    needs: build
+    needs: [build, windows]
     if: inputs.release
     runs-on: ubuntu-latest
     permissions:

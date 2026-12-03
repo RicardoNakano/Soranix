@@ -70,10 +70,11 @@ Download the `.msi` and run it.
 
 ### What differs on Mac and Linux
 
-Apart from what's noted above, they have the same features as the Windows version. A few things work a little differently:
+Both have the Windows version's features. A few things work a little differently:
 
 - **Updates:** Soranix tells you about a new version and installs it when you agree. The `.deb` asks for your password.
-- **Lower music while someone talks:** on Mac it needs macOS 14.4 or newer, which asks for permission the first time.
+- **Not confirmed on a real Mac yet:** balance, lowering the music while someone talks, and the visualizers following the music.
+- **Lower music while someone talks:** on Mac it needs macOS 14.4 or newer, which asks for permission the first time. On Linux it needs `pulseaudio-utils`.
 - **Copied music links:** on Mac this is off until you turn it on in Settings > Links.
 - **Player buttons:** right-click the Soranix icon in the Dock (Mac) or the taskbar (Linux), instead of the buttons under the Windows taskbar preview.
 - **Global hotkeys:** on Linux with Wayland, the desktop may keep them from working in other apps.

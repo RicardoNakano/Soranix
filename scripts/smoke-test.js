@@ -53,7 +53,7 @@ async function page(url) {
     console.log('player:', JSON.stringify(v || r));
     if (!(v?.player?.[2] > 100 && v.player[3] > 50)) problems.push('the player window is not on the page');
     if (v?.version !== require('../package.json').version) problems.push('wrong version: ' + v?.version);
-    if (name !== 'appimage') for (const [what, ok, got] of await require('./feature-test.js')(p.call)) {
+    if (name === 'deb' || name === 'mac') for (const [what, ok, got] of await require('./feature-test.js')(p.call)) {
       console.log(ok ? 'works:' : 'DOES NOT WORK:', what, JSON.stringify(got));
       // (the Mac test machine has no speakers and nobody to allow listening to its sound)
       if (!ok && process.platform === 'linux') problems.push(what + ': ' + JSON.stringify(got));
@@ -63,7 +63,7 @@ async function page(url) {
     const shot = `smoke-${name}.png`;
     try {
       if (process.platform === 'darwin') execFileSync('screencapture', ['-x', shot]);
-      else execFileSync('import', ['-window', 'root', shot]);
+      else if (process.platform === 'linux') execFileSync('import', ['-window', 'root', shot]);
     } catch (e) { console.log('no screenshot:', e.message); }
   }
   // every file the page asks the built-in server for
@@ -77,7 +77,7 @@ async function page(url) {
   for (const l of log.split('\n')) if (/UnhandledPromiseRejection|Cannot find module|Uncaught Exception|JavaScript error occurred/i.test(l)) problems.push(l.trim());
 
   console.log('----- app output\n' + log);
-  try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+  try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); }
   await sleep(4000);
   try { process.kill(-child.pid, 'SIGKILL'); } catch {}
   for (const x of problems) console.log(`::error::${name}: ${x.replace(/\n/g, ' ')}`);
