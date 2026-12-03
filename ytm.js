@@ -619,10 +619,11 @@ function ytMenuItems(items) {
 /* ---------- library ---------- */
 function ytTreeHead() {
   $('#treehead').innerHTML =
-    `<div class="th-top"><span class="th-title">${W().name}</span>` +
+    `<div class="th-top"><span class="th-title">${W().name}</span>${thToggles()}` +
     `<button class="btn sm th-plus" id="th-refresh" title="Load your playlists again">⟳</button>` +
     (YT.svc === 'sc' ? `<button class="btn sm th-plus" id="th-new" title="New SoundCloud playlist">+</button>` : '') + `</div>`;
   $('#th-refresh').onclick = () => ytLoadPlaylists(true);
+  thTogglesWire();
   if ($('#th-new')) $('#th-new').onclick = () => scNewPlaylist([]);
 }
 function ytRenderTree() {

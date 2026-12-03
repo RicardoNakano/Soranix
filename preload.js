@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('desktop', {
   onThumbCmd: cb => ipcRenderer.on('thumb-cmd', (_e, cmd) => cb(cmd)),
   // Settings > Minimize to tray / Open when Windows starts: tray({ tray, startup }) -> { tray, startup }
   tray: change => ipcRenderer.invoke('tray', change || null),
+  // Skins (.wsz) in the Skins folder: skins('list') / ('read', name) / ('add', name, bytes) / ('remove', name) / ('folder')
+  skins: (fn, name, bytes) => ipcRenderer.invoke('skins', fn, name, bytes),
   // Links: follow a short link, the link Soranix was started with, watch the clipboard for copied
   // music links (and their notification), send spotify: links to Soranix (on / off)
   resolveLink: url => ipcRenderer.invoke('resolve-link', url),

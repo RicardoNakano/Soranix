@@ -362,10 +362,7 @@ function setupMain() {
     const b = $('#b-' + k); b.innerHTML = ICON[k]; b.onclick = () => T[k]();
   }
   $('#tog-shuf').onclick = () => T.shuffle();
-  $('#tog-dc').onclick = () => toggleDiscord();
-  $('#tog-dc').classList.toggle('on', DCA.on);
   $('#tog-rep').onclick = () => T.repeat();
-  $('#tog-eq').onclick = () => showWin('eq', !isShown('eq'));
   $('#tog-pl').onclick = () => showWin('pl', !isShown('pl'));
   $('#tog-eqz').onclick = () => toggleEqWin();
   // the logo shows / hides the Spotify library window
@@ -415,15 +412,20 @@ function setupMain() {
   $('#marquee').onclick = () => showWin('pl', true);
 }
 /* custom horizontal sliders (volume, balance, position bar) */
-const THUMB = { vol: [68, 14], bal: [38, 14], seek: [248, 29], mvol: [52, 0], mseek: [269, 0] };
+const THUMB = { vol: [68, 14], bal: [30, 14], seek: [248, 29], mvol: [52, 0], mseek: [269, 0] };
+// (a skin's balance is Winamp's full 38 px, and its position bar has no border)
+const thumbOf = el => (SKIN.on && el.id === 'bal' ? [38, 14] : THUMB[el.id]);
 function placeH(el, f) {
-  const [w, t] = THUMB[el.id];
-  const v = Math.round(Math.max(0, Math.min(1, f)) * (w - 2 - t)) + 'px';
+  const [w, t] = thumbOf(el);
+  // (volume and balance are a line with no border now: the knob uses the whole width, so the
+  // middle of the balance really is the middle)
+  const edge = el.matches('.vol, .bal') || (SKIN.on && el.id === 'seek') ? 0 : 2;
+  const v = Math.round(Math.max(0, Math.min(1, f)) * (w - edge - t)) + 'px';
   if (el.firstElementChild.style.left !== v) el.firstElementChild.style.left = v;
 }
 function hDrag(el, onMove, onEnd) {
   const frac = ev => {
-    const r = el.getBoundingClientRect(), [w, t] = THUMB[el.id], k = r.width / w;
+    const r = el.getBoundingClientRect(), [w, t] = thumbOf(el), k = r.width / w;
     return Math.max(0, Math.min(1, (ev.clientX - r.left - (t / 2) * k) / ((w - t) * k)));
   };
   el.addEventListener('pointerdown', e => {
@@ -441,6 +443,7 @@ function setVol(v, quiet, fromRemote) {
   placeH($('#vol'), S.vol / 100);
   $('#vol').style.setProperty('--h', Math.round(120 - S.vol * 1.2));
   const sh = ytVolHue(S.vol); if (sh != null) $('#vol').style.setProperty('--sh', sh);   // (YouTube Music / SoundCloud colours)
+  skinSliders();
   if (!fromRemote) { S.volSetAt = Date.now(); S.player?.setVolume(S.vol / 100); }
   if (!quiet) showMsg('VOLUME: ' + S.vol + '%');
 }
@@ -462,6 +465,7 @@ function setBal(b) {
   window.desktop?.setBalance?.(b); // pans Soranix's sound in Windows
   placeH($('#bal'), (b + 100) / 200);
   $('#bal').style.setProperty('--h', Math.round(120 - Math.abs(b) * 1.2));
+  skinSliders();
 }
 function showMsg(text, ms = 1200) { S.msg = text; S.msgUntil = performance.now() + ms; }
 function renderStatus() {
@@ -500,6 +504,7 @@ function drawTime() {
   const key = `${m}:${s}:${lit}:${S.remaining}`;
   if (key === lastTimeKey) return; // nothing changed: no repaint
   lastTimeKey = key;
+  if (skinTime(c, m, s, lit, S.remaining)) return;   // (a skin: its own digits)
   c.clearRect(0, 0, cv.width, cv.height);
   c.fillStyle = lit && S.remaining ? '#00e000' : '#0b2a0b'; c.fillRect(1, 7, 5, 2);
   const str = String(m).padStart(2, '0') + String(s).padStart(2, '0');
@@ -605,6 +610,8 @@ function setupPL() {
     ['Sort by artist', () => { S.pl.sort((a, b) => a.artist.localeCompare(b.artist)); S.plSel.clear(); renderPL(); }],
   ]);
   $('#pl-list').onclick = e => openMenu(e, [
+    // (a skin has no picture for the My lists button: it's here too)
+    ...(SKIN.on ? [['My playlists...', () => toggleMyLists()], '-'] : []),
     ['Open library...', () => showWin('lib', true)],
     ['Select none', () => { S.plSel.clear(); renderPL(false); }],
     ['Clear playlist', () => { S.pl = []; S.plSel.clear(); renderPL(); }],
@@ -1016,7 +1023,7 @@ const LIBX = { filter: null, albums: null, artists: null, shows: null, err: {} }
 function renderTreeHead() {
   if (YT.on) return ytTreeHead();
   $('#treehead').innerHTML =
-    `<div class="th-top"><span class="th-title">Your Library</span>` +
+    `<div class="th-top"><span class="th-title">Your Library</span>${thToggles()}` +
     `<button class="btn sm th-plus" id="th-refresh" title="Refresh your playlists from Spotify">\u27F3</button>` +
     `<button class="btn sm th-plus" id="th-new" title="Create playlist">+</button></div>` +
     `<div class="chips">${LIBX.filter ? `<button class="btn sm chip x" data-chip="" title="Show everything">×</button>` : ''}` +
@@ -1036,6 +1043,18 @@ function renderTreeHead() {
   };
   $('#th-new').onclick = createPlaylist;
   $('#th-refresh').onclick = refreshPlaylistsNow;
+  thTogglesWire();
+}
+/* Up Next and Discord: on/off buttons at the end of the library's header (they used to sit on the
+   player, where a classic skin has no picture for them) */
+const DC_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52c-.21.38-.45.87-.61 1.25a18.3 18.3 0 0 0-5.49 0c-.16-.38-.4-.87-.62-1.25a19.7 19.7 0 0 0-4.88 1.52C.53 9.05-.32 13.58.1 18.06a19.9 19.9 0 0 0 6.07 3.06c.49-.67.93-1.38 1.3-2.12-.71-.27-1.4-.6-2.04-.98.17-.13.34-.26.5-.4 3.93 1.8 8.18 1.8 12.06 0 .16.14.33.27.5.4-.65.38-1.33.71-2.04.98.37.74.81 1.45 1.3 2.12a19.8 19.8 0 0 0 6.07-3.06c.5-5.18-.84-9.67-3.55-13.69zM8.02 15.33c-1.18 0-2.16-1.09-2.16-2.42s.96-2.42 2.16-2.42 2.18 1.1 2.16 2.42c0 1.33-.96 2.42-2.16 2.42zm7.98 0c-1.18 0-2.16-1.09-2.16-2.42s.95-2.42 2.16-2.42 2.18 1.1 2.16 2.42c0 1.33-.95 2.42-2.16 2.42z"/></svg>';
+function thToggles() {
+  return `<button class="btn sm th-tog${isShown('eq') ? ' on' : ''}" id="tog-eq" title="Up Next (the play queue)"><i></i>UP</button>` +
+    `<button class="btn sm th-tog${DCA.on ? ' on' : ''}" id="tog-dc" title="Discord: show what you're listening to"><i></i>${DC_ICON}</button>`;
+}
+function thTogglesWire() {
+  $('#tog-eq').onclick = () => showWin('eq', !isShown('eq'));
+  $('#tog-dc').onclick = () => toggleDiscord();
 }
 const LIBKEY = { albums: 'albums', artists: 'artists', podcasts: 'shows' };
 async function setFilter(f) {
@@ -1588,7 +1607,7 @@ const isShown = k => !winEl(k).classList.contains('hidden');
 function showWin(k, on) {
   winEl(k).classList.toggle('hidden', !on);
   const vis = LS.get('shown', { eq: false, pl: false, lib: true }); vis[k] = on; LS.set('shown', vis);
-  $('#tog-eq').classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl')); $('#tog-eqz').classList.toggle('on', isShown('eqz'));
+  $('#tog-eq')?.classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl')); $('#tog-eqz').classList.toggle('on', isShown('eqz'));
   if (on) focusWin(winEl(k));
   reportPlayer();
 }
@@ -1697,7 +1716,7 @@ function setupWindows() {
   document.documentElement.style.setProperty('--z', z);
   const vis = LS.get('shown', { eq: false, pl: false, lib: true });
   for (const k of ['eq', 'pl', 'lib']) winEl(k).classList.toggle('hidden', !vis[k]);
-  $('#tog-eq').classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl'));
+  $('#tog-pl').classList.toggle('on', isShown('pl'));
   const pos = LS.get('pos');
   if (pos) WINS.forEach(k => { const el = winEl(k); if (!pos[k]) return k === 'lyr' && requestAnimationFrame(placeLyrics); el.style.left = pos[k][0] + 'px'; el.style.top = pos[k][1] + 'px'; });
   else requestAnimationFrame(layoutDefault);
@@ -2051,6 +2070,8 @@ function mainMenu(e) {
     ['Queue window', () => toggleQueueWin()],
     ['Equalizer window   (Alt+G)', () => toggleEqWin()],
     ['Now Playing window', () => toggleLyrics()],
+    // (also the library header's Discord button)
+    { label: 'Discord: show what I am listening to', check: !!DCA.on, fn: () => toggleDiscord() },
     '-',
     { label: 'Size', sub: () => {
       const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
@@ -2064,6 +2085,7 @@ function mainMenu(e) {
       return items;
     } },
     { label: 'Mini mode   (Ctrl+M)', check: MINI.on, fn: () => toggleMini() },
+    { label: 'Skins (classic Winamp skins)', sub: skinItems },
     { label: 'Settings   (Ctrl+P)', sub: settingsItems },
     '-',
     ['Time: elapsed / remaining', () => { S.remaining = !S.remaining; LS.set('remaining', S.remaining); }],
@@ -2164,6 +2186,7 @@ setTimeout(reveal, 3000);   // whatever happens, never stay invisible
 async function boot() {
   setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupEq(); setupReorder(); setupMini(); setupMyLists();
   renderStatus();
+  skinStart();   // the skin you wear (main menu > Skins): before Choose your music, so it wears it too
   requestAnimationFrame(frame);
   const p = new URLSearchParams(location.search);
   // Spotify or YouTube Music (coming back from Spotify's login page: Spotify, of course)
@@ -2408,8 +2431,9 @@ function setupLyrics() {
   lyrOffLabel();
   $('#lyr-retry').onclick = () => searchLyrics();
   $('#lyr-theme').onclick = () => {
-    const i = LYR_THEMES.findIndex(([k]) => k === LS.get('lyrTheme', 'green'));
-    setLyricsTheme(LYR_THEMES[(i + 1) % LYR_THEMES.length][0]);
+    const list = LYR_THEMES.filter(([k]) => k !== 'skin' || SKIN.on);   // (Skin only while a skin is on)
+    const i = list.findIndex(([k]) => k === LS.get('lyrTheme', 'green'));
+    setLyricsTheme(list[(i + 1) % list.length][0]);
   };
   setLyricsTheme(LS.get('lyrTheme', 'green'), true);
 }
@@ -2875,14 +2899,15 @@ function searchLyrics() {
   song.focus(); song.select();
   go();
 }
-/* lyrics themes: Green (the original), Player (the player's own LCD display and pixel font)
-   and Sunset. Switching re-draws the saved lyrics, so it costs no requests. */
-const LYR_THEMES = [['green', 'Green'], ['player', 'Player'], ['sunset', 'Sunset']];
+/* lyrics themes: Green (the original), Player (the player's own LCD display and pixel font),
+   Sunset, and Skin (the classic skin's playlist colours; offered while a skin is on, and Green
+   stands in for it without one). Switching re-draws the saved lyrics, so it costs no requests. */
+const LYR_THEMES = [['green', 'Green'], ['player', 'Player'], ['sunset', 'Sunset'], ['skin', 'Skin']];
 function setLyricsTheme(k, quiet = false) {
   if (!LYR_THEMES.some(([x]) => x === k)) k = 'green';
   LS.set('lyrTheme', k);
-  const b = $('.lyr-body');
-  for (const [x] of LYR_THEMES) b.classList.toggle('lyrth-' + x, x === k);
+  const b = $('.lyr-body'), shown = k === 'skin' && !SKIN.on ? 'green' : k;
+  for (const [x] of LYR_THEMES) b.classList.toggle('lyrth-' + x, x === shown);
   $('#lyr-theme').title = 'Lyrics theme: ' + LYR_THEMES.find(([x]) => x === k)[1] + ' (click for the next one)';
   if (!quiet) {
     showMsg('LYRICS THEME: ' + LYR_THEMES.find(([x]) => x === k)[1].toUpperCase(), 1500);
@@ -4173,6 +4198,8 @@ function eqDraw() {
   const cv = $('#eqcv'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
   c.clearRect(0, 0, W, H);
   const y = db => (H - 2) * (12 - db) / 24 + 1, pts = EQS.bands.map((v, i) => [2 + i * (W - 5) / 9, y(v)]);
+  skinEqSliders();
+  if (skinEqCurve(c, W, H, pts)) return;   // (a skin: its graph and colours)
   c.fillStyle = '#9497b4';
   for (const [x] of pts) c.fillRect(Math.round(x), 0, 1, H);
   c.strokeStyle = EQS.on ? '#f0d020' : '#a09a60'; c.lineWidth = 1; c.beginPath();
@@ -4296,7 +4323,7 @@ function toggleDiscord() {
   if (!window.desktop?.discord) return showMsg('DISCORD ACTIVITY NEEDS THE DESKTOP APP', 2500);
   if (!DCA.on && !dcAppId()) { showMsg(`ADD THE DISCORD APP ID FOR ${SVC_NAME[dcSvc()].toUpperCase()} FIRST`, 3000); return discordSettings(); }
   DCA.on = !DCA.on; LS.set('discord', DCA.on);
-  $('#tog-dc').classList.toggle('on', DCA.on);
+  $('#tog-dc')?.classList.toggle('on', DCA.on);
   DCA.last = ''; DCA.warned = ''; DCA.cleared = false;
   if (DCA.on) { showMsg('DISCORD ACTIVITY: ON', 1800); dcUpdate(true); }
   else { showMsg('DISCORD ACTIVITY: OFF', 1800); window.desktop.discord('', null).catch(() => {}); }

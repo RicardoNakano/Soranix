@@ -48,7 +48,7 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp',
 };
 // only the app's own files are served (never node_modules or anything else in the folder)
-const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'style.css', 'manifest.json']);
+const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'skin.js', 'style.css', 'manifest.json']);
 const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel);
 // where updates come from (GitHub releases of this repository, nothing else)
 const REPO = 'mixooo/Soranix';
@@ -1239,6 +1239,24 @@ app.whenReady().then(async () => {
       return { url: s.url, hls: pick.format.protocol === 'hls', track: scSong(t) };
     },
   };
+  // ---- Skins: classic Winamp 2 skins (.wsz files) in the Skins folder (%APPDATA%/Soranix/Skins).
+  // list / read(name) -> bytes / add(name, bytes) / remove(name) / folder (opens it)
+  const SKIN_DIR = path.join(app.getPath('userData'), 'Skins');
+  const skinName = n => { const b = path.basename(String(n || '')); if (!/\.(wsz|zip)$/i.test(b)) throw new Error('not a skin file'); return b; };
+  ipcMain.handle('skins', async (_e, fn, name, bytes) => {
+    fs.mkdirSync(SKIN_DIR, { recursive: true });
+    if (fn === 'list') return fs.readdirSync(SKIN_DIR).filter(f => /\.(wsz|zip)$/i.test(f)).sort((a, b) => a.localeCompare(b));
+    if (fn === 'read') return fs.readFileSync(path.join(SKIN_DIR, skinName(name)));
+    if (fn === 'add') {
+      const b = Buffer.from(bytes);
+      if (b.length > 20e6 || b.readUInt32LE(0) !== 0x04034b50) throw new Error('not a skin file (a .wsz is a ZIP)');
+      fs.writeFileSync(path.join(SKIN_DIR, skinName(name)), b); return skinName(name);
+    }
+    if (fn === 'remove') { fs.rmSync(path.join(SKIN_DIR, skinName(name)), { force: true }); return true; }
+    if (fn === 'folder') { shell.openPath(SKIN_DIR); return true; }
+    throw new Error('unknown skins call');
+  });
+
   // ---- Links: play a Spotify / YouTube Music / SoundCloud link in Soranix
   // short links (spotify.link, on.soundcloud.com) are followed to the real page (one request)
   ipcMain.handle('resolve-link', async (_e, url) => {

@@ -237,6 +237,7 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 | `ytm-bridge.js`, `ytm-preload.js` | Run inside the hidden YouTube Music window: player control, YouTube Music's own API, ad removal |
 | `index.html`, `style.css` | Windows and theme |
 | `helpers/balance.cs` | The small Windows helper for left/right balance |
+| `skin.js` | Classic Winamp skins (.wsz): reads them and dresses every window |
 | `helpers/clip.cs` | The small Windows helper that notices copied music links |
 | `installer/` | WiX installer definition and build script |
 | `electron-builder.yml`, `scripts/vmp-sign.js` | Mac and Linux packaging, and castLabs signing for Mac |
