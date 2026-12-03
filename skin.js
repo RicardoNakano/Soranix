@@ -348,7 +348,8 @@ body.skinned.sk-eq #w-eqz .tbtn[data-act=shade]{left:254px}
 body.skinned.sk-eq #w-eqz .tbtn[data-act=close]{left:264px} body.skinned.sk-eq #w-eqz .tbtn[data-act=close]:active{background:var(--sk-eqmain) 0 -125px}
 body.skinned.sk-eq #w-eqz .eq-body{background:none}
 body.skinned.sk-eq #w-eqz .eqguides,body.skinned.sk-eq #w-eqz .db,body.skinned.sk-eq #w-eqz .eqlbl{visibility:hidden}
-body.skinned.sk-eq #w-eqz .led-btn,body.skinned.sk-eq #w-eqz .plain-btn{border:none;box-shadow:none;padding:0;background:var(--sk-eqmain) no-repeat}
+body.skinned.sk-eq #w-eqz .led-btn,body.skinned.sk-eq #w-eqz .plain-btn{border:none;box-shadow:none;padding:0;background-color:transparent;background-image:var(--sk-eqmain);background-repeat:no-repeat}
+/* (picture and repeat only: each button's own rule below sets where in eqmain.bmp it is) */
 body.skinned.sk-eq #w-eqz .led-btn > *,body.skinned.sk-eq #w-eqz .plain-btn > *{visibility:hidden}
 body.skinned.sk-eq #eq-on{left:14px;top:4px;width:26px;height:12px;background-position:-10px -119px}
 body.skinned.sk-eq #eq-on:active{background-position:-128px -119px}
@@ -397,21 +398,21 @@ body.skinned.sk-pl #w-pl .mini{position:absolute;left:3px;top:22px;width:60px;he
 body.skinned.sk-pl #w-pl .mini span{opacity:0}
 body.skinned.sk-pl #plcur{right:40px;left:auto;top:23px;color:var(--sk-c-text);background:none;border:none;box-shadow:none;font:7px/6px var(--mono)}
 /* ===== every other window (pop-ups too): the skin's general frame (gen.bmp) and colours (genex.bmp) ===== */
-body.skinned.sk-gen :is(.win.lib,.win.dlg),body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .zoom{border:none;box-shadow:0 6px 24px #0008;
+body.skinned.sk-gen :is(.win.lib,.win.dlg),body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .zoom{border:none;box-shadow:0 6px 24px #0008;
   background:var(--sc-gBL) left bottom no-repeat,var(--sc-gBR) right bottom no-repeat,var(--sc-gB) 0 100% repeat-x,
     var(--sc-gL) left top repeat-y,var(--sc-gR) right top repeat-y,var(--sk-c-winBg);padding:0 8px 14px 11px}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title,body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title{height:20px;margin:0 -8px 0 -11px;padding:0 6px 0 25px;position:relative;
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title,body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title{height:20px;margin:0 -8px 0 -11px;padding:0 6px 0 25px;position:relative;
   background:var(--sc-gTL) left top no-repeat,var(--sc-gTR) right top no-repeat,var(--sc-gTF) 0 0 repeat-x}
-body.skinned.sk-gen :is(.win.lib,.win.dlg):not(.active) > .title,body.skinned.sk-gen .classic:is(#w-eq,#w-qu):not(.active) .title{
+body.skinned.sk-gen :is(.win.lib,.win.dlg):not(.active) > .title,body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz):not(.active) .title{
   background:var(--sc-gTLi) left top no-repeat,var(--sc-gTRi) right top no-repeat,var(--sc-gTFi) 0 0 repeat-x}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .ridge,body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title .ridge{visibility:hidden}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tname,body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title .tname{flex:none;margin:auto;padding:0 25px;color:var(--sk-c-winText);
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .ridge,body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title .ridge{visibility:hidden}
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tname,body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title .tname{flex:none;margin:auto;padding:0 25px;color:var(--sk-c-winText);
   background:var(--sc-gTLE) left top no-repeat,var(--sc-gTRE) right top no-repeat,var(--sc-gTC) 0 0 repeat-x;height:20px;line-height:20px;font:bold 8px/20px var(--font)}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn,body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title .tbtn{position:absolute;top:4px;background:none;border:none;box-shadow:none;color:transparent;width:9px;height:9px}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn[data-act=close],body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title .tbtn[data-act=close]{right:3px}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn[data-act=close]:active,body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title .tbtn[data-act=close]:active{background:var(--sc-gClose)}
-body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn:not([data-act=close]),body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .title .tbtn:not([data-act=close]){right:14px;opacity:.4}
-body.skinned.sk-gen .classic:is(#w-eq,#w-qu) .body{background:none}
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn,body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title .tbtn{position:absolute;top:4px;background:none;border:none;box-shadow:none;color:transparent;width:9px;height:9px}
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn[data-act=close],body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title .tbtn[data-act=close]{right:3px}
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn[data-act=close]:active,body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title .tbtn[data-act=close]:active{background:var(--sc-gClose)}
+body.skinned.sk-gen :is(.win.lib,.win.dlg) > .title .tbtn:not([data-act=close]),body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .title .tbtn:not([data-act=close]){right:14px;opacity:.4}
+body.skinned.sk-gen .classic:is(#w-eq,#w-qu,#w-vz) .body{background:none}
 /* colours inside: lists, tables, buttons, boxes */
 body.skinned :is(.win.lib,.win.dlg),body.skinned :is(.win.lib,.win.dlg) .body{color:var(--sk-c-winText)}
 body.skinned .tree,body.skinned .tablewrap,body.skinned .treehead,body.skinned .upn-list,body.skinned .lyr-body .lyr-text{background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider)}
@@ -421,7 +422,7 @@ body.skinned .grid tr.sel td,body.skinned .tree .node.sel{background:var(--sk-c-
 body.skinned .tree .node:hover{background:color-mix(in srgb,var(--sk-c-selBg) 40%,transparent)}
 body.skinned .tree .grp{color:var(--sk-c-itemFg)}
 body.skinned .viewhead,body.skinned .viewhead .sub{color:var(--sk-c-winText)}
-body.skinned :is(.win.lib,.win.dlg) .btn,body.skinned .classic:is(#w-eq,#w-qu) .pb{background:var(--sk-c-headBg);color:var(--sk-c-btnText);border-color:var(--sk-c-divider);box-shadow:none}
+body.skinned :is(.win.lib,.win.dlg) .btn,body.skinned .classic:is(#w-eq,#w-qu,#w-vz) .pb{background:var(--sk-c-headBg);color:var(--sk-c-btnText);border-color:var(--sk-c-divider);box-shadow:none}
 body.skinned :is(.win.lib,.win.dlg) input{background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider)}
 body.skinned :is(.win.lib,.win.dlg) ::-webkit-scrollbar-thumb{background:var(--sk-c-scrollFg)}
 body.skinned :is(.win.lib,.win.dlg) ::-webkit-scrollbar-track{background:var(--sk-c-scrollBg)}
@@ -452,6 +453,7 @@ body.skinned .about-box{background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);b
 body.skinned .about-box h4,body.skinned .about-ver,body.skinned .about-keys tr.kh td{color:var(--sk-c-winText)}
 body.skinned .about-keys td:first-child,body.skinned .about-box code{color:var(--sk-c-itemFg)}
 body.skinned .about-date{color:var(--sk-c-winText)}
+body.skinned .mdg-status,body.skinned .mdg-row.have .lyrs-t{color:var(--sk-c-winText)}
 /* lyrics, Skin theme: the skin's playlist colours (pledit.txt): its background, its normal text,
    the playing line in its "current" colour */
 body.skinned .lyrth-skin .lyr-text{background:var(--sk-c-plBg);border-color:#000;scrollbar-color:var(--sk-c-plNormal) var(--sk-c-plBg)}

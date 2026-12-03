@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
   getDisplays: () => ipcRenderer.invoke('get-displays'),
   onDisplays: cb => ipcRenderer.on('displays', (_e, d) => cb(d)),
   platform: process.platform,
+  onLayerShown: cb => ipcRenderer.on('layer-shown', (_e, v) => cb(v)),
   canSpanDisplays: process.platform !== 'darwin',
   onFullscreenExit: cb => ipcRenderer.on('fullscreen-exit', () => cb()),
   // where the player (main + EQ + playlist) is, in page coordinates
@@ -58,6 +59,7 @@ contextBridge.exposeInMainWorld('desktop', {
   tray: change => ipcRenderer.invoke('tray', change || null),
   // Skins (.wsz) in the Skins folder: skins('list') / ('read', name) / ('add', name, bytes) / ('remove', name) / ('folder')
   skins: (fn, name, bytes) => ipcRenderer.invoke('skins', fn, name, bytes),
+  presets: (fn, name, text) => ipcRenderer.invoke('presets', fn, name, text),
   // Links: follow a short link, the link Soranix was started with, watch the clipboard for copied
   // music links (and their notification), send spotify: links to Soranix (on / off)
   resolveLink: url => ipcRenderer.invoke('resolve-link', url),

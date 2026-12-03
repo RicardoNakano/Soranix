@@ -1,26 +1,31 @@
 ## What's new
 
-**Classic Winamp skins**
-- Main menu > Skins: load classic Winamp 2 skins (.wsz). Pick one you have, get more from the Winamp Skin Museum, load a skin file, or drop a .wsz onto Soranix.
-- The whole player wears the skin: main window, equalizer, playlist, and every other window and pop-up in the skin's frame and colours. Mini mode (Ctrl+M) becomes the skin's own small bar.
-- A new Skin lyrics theme uses the skin's colours.
-- UP (Up Next) and Discord moved to the library's header, next to Your Library, so the player gets its full SHUFFLE button back.
+**Visualizer window, with 17 looks**
+- Main menu > Visualizer window: a separate, resizable window with 17 looks. Fire, Silver, Mirror, Scope, Waterfall, Circle, Classic, Rainbow, Neon, LEDs, Line, Starfield, Tunnel, Ring, Phase scope, Fountain and Plasma.
+- The ◀ ▶ buttons switch looks and 🎲 picks one at random. Right-click it to choose a look, or to get **a new look with every song**.
+- It wears your skin like every other window.
 
-**MilkDrop fullscreen on one or two screens** (thanks to **nowimhere3**, who built this!)
-- Fullscreen now covers the whole monitor, taskbar included.
-- With two or more monitors, a Dual button spans MilkDrop across two screens.
-- A Lyrics button on MilkDrop turns the lyrics on and off (also in its right-click menu, so it works in fullscreen).
+**More MilkDrop presets**
+- Right-click MilkDrop > MilkDrop presets > **Get more presets**: search about 1,500 more presets, click one to try it live, and **Add** the ones you like.
+- You can also load a preset file (.json) or drop it on Soranix, open your presets folder, show only your presets, and remove them.
+- Every preset that doesn't come with Soranix is checked first, so it can only run MilkDrop math.
 
-**Upload lyrics to LRCLIB**
-- Now Playing > Search > Upload lyrics: share lyrics for a song that has none. Paste them, open or drop an .lrc / .txt file, or use the lyrics showing now (with your Sync timing).
-- Soranix asks before uploading: uploads are public and can't be deleted.
+**Drag songs to reorder them**
+- Drag songs up or down in your own Spotify playlists. This had stopped working and now works again.
+- New: you can also reorder your own SoundCloud playlists.
 
-**7 more lyrics themes**
-- Neon, Paper, Ocean, Amber, Karaoke, Clean and Fire. The Theme button under the lyrics now opens a list. Green is now called Default.
+**Windows open where you can see them**
+- A window that would open off-screen, or between two monitors (like PL), now opens in the middle of the player's screen.
 
-**About Soranix**
-- Now has tabs: Soranix, Credits, Keyboard shortcuts (every shortcut in one place) and Version history (read any version's notes, or search all of them).
+**Long menus scroll**
+- Lots of playlists? The menu scrolls by itself when you hover near its top or bottom edge (▲ / ▼), and with the mouse wheel.
 
-**Fixes**
-- No more flash of the default look when switching service with a skin on.
-- The balance slider sits in the centre again.
+**Lighter on your PC**
+- Nothing is drawn while Soranix is minimized or in the tray. While music plays minimized, it now uses about half as much processor time as before.
+- The hidden Spotify web page no longer loads Google's sign-in check or trackers, and closes after 1 minute without use (it was 5).
+- Memory at idle went down from about 760 MB to about 510 MB.
+
+**Smaller fixes**
+- The library header says **Spotify** instead of Your Library.
+- Skinned equalizer: the AUTO and PRESETS buttons show the right picture.
+- Soranix is now open source under the **MIT license**.

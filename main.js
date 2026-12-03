@@ -413,6 +413,7 @@ app.whenReady().then(async () => {
       preload: path.join(ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false,
       autoplayPolicy: 'no-user-gesture-required', // a music player may start audio without an extra click
       backgroundThrottling: false,                // keep playback and timers running when the app isn't focused
+      spellcheck: false,                          // (no spelling checker loaded for the search boxes)
     },
   });
   // Windows / macOS: clicks pass through until the mouse is over a Soranix window (the page
@@ -533,6 +534,17 @@ app.whenReady().then(async () => {
   let pageOver = false, polledOver = false, layerQuitting = false;
   const layerVisible = () => !layerQuitting && win && !win.isDestroyed() &&
     win.isVisible() && !win.isMinimized() && !host.isDestroyed() && !host.isMinimized();
+  // The page draws 30 times a second (time, analyser, scrolling title) and MilkDrop 60. With
+  // background throttling off (for playback) the browser never tells it nobody can see it, so
+  // it kept drawing while minimized or in the tray: it's told here, and rests meanwhile.
+  let lastShown = null;
+  const tellShown = () => {
+    if (!win || win.isDestroyed()) return;
+    const v = !!layerVisible();
+    if (v !== lastShown) { lastShown = v; win.webContents.send('layer-shown', v); }
+  };
+  for (const w of [host, win]) for (const ev of ['minimize', 'restore', 'show', 'hide']) w.on(ev, () => setTimeout(tellShown, 0));
+  win.webContents.on('did-finish-load', () => { lastShown = null; setTimeout(tellShown, 0); });
   const applyHover = () => {
     if (!IS_LINUX && win && !win.isDestroyed()) {
       win.setIgnoreMouseEvents(!layerVisible() || !(polledOver || (!visualizerFullscreen && pageOver)), { forward: true });
@@ -819,10 +831,11 @@ app.whenReady().then(async () => {
   // it never plays. Its access stays inside that page (spw-preload.js).
   let spw = null, spwIdle = null, spwFresh = false;
   const SPW_URL = 'https://open.spotify.com/';
+  const SPW_SKIP = /^https:\/\/(?:www\.)?(?:google\.com\/recaptcha|gstatic\.com\/recaptcha|recaptcha\.net)\/|^https:\/\/[^/]*(?:googletagmanager\.com|google-analytics\.com|doubleclick\.net|googlesyndication\.com|hotjar\.com|sentry\.io)\//;
   // Memory: the web player is a big page. It only answers questions, so while hidden it gets no
-  // pictures, fonts or video (and no DRM, see spw-preload.js), and after 5 minutes without a
+  // pictures, fonts or video (and no DRM, see spw-preload.js), and after a minute without a
   // question it's closed; the next question opens it again (a few seconds, no Web API requests).
-  const SPW_IDLE = +process.env.SORANIX_SPW_IDLE || 5 * 60000;
+  const SPW_IDLE = +process.env.SORANIX_SPW_IDLE || 60000;   // (memory first: ~165 MB back a minute after the last question)
   const spwRest = () => { clearTimeout(spwIdle); spwIdle = setTimeout(() => { if (spw && !spw.isDestroyed() && !spw.isVisible()) { spw.destroy(); spw = null; } }, SPW_IDLE); };
   function spwWindow() {
     if (spw && !spw.isDestroyed()) return spw;
@@ -836,7 +849,9 @@ app.whenReady().then(async () => {
       // (its service worker, a background script for offline use, would run as a process of its own)
       if (/^https:\/\/open\.spotify\.com\/service-worker\.js/.test(d.url)) return cb({ cancel: true });
       const mine = d.webContentsId === wcId && spw && !spw.isDestroyed() && !spw.isVisible();
-      cb({ cancel: mine && ['image', 'font', 'media'].includes(d.resourceType) });
+      // while hidden it only answers questions: no pictures, fonts or video, and no Google
+      // check (reCAPTCHA, a whole process of its own, only for signing in) or trackers
+      cb({ cancel: mine && (['image', 'font', 'media'].includes(d.resourceType) || SPW_SKIP.test(d.url)) });
     });
     spw.webContents.session.clearStorageData({ origin: 'https://open.spotify.com', storages: ['serviceworkers'] }).catch(() => {});
     spw.webContents.setAudioMuted(true);
@@ -1306,7 +1321,8 @@ app.whenReady().then(async () => {
       if (keep.length !== now.length) await scReq('PUT', `/playlists/${pl.id}`, { playlist: { tracks: keep } });
       return now.length - keep.length;
     },
-    // where: 'up' | 'down' | 'top' | 'bottom' (the songs keep their order among themselves)
+    // where: 'up' | 'down' | 'top' | 'bottom' | { before: a song's id, or null for the end }
+    // (the songs keep their order among themselves)
     async moveInPlaylist(id, ids, where) {
       const pl = await scOwnPlaylist(id), pick = new Set((ids || []).map(String));
       const now = (pl.tracks || []).map(t => Number(t.id));
@@ -1318,6 +1334,12 @@ app.whenReady().then(async () => {
         for (let i = 1; i < order.length; i++) if (pick.has(String(order[i])) && !pick.has(String(order[i - 1]))) [order[i - 1], order[i]] = [order[i], order[i - 1]];
       } else if (where === 'down') {
         for (let i = order.length - 2; i >= 0; i--) if (pick.has(String(order[i])) && !pick.has(String(order[i + 1]))) [order[i + 1], order[i]] = [order[i], order[i + 1]];
+      } else if (where && typeof where === 'object') {
+        // dragged: the songs go right before that song (at the end when it's gone or not given)
+        const moved = order.filter(n => pick.has(String(n))), rest = order.filter(n => !pick.has(String(n)));
+        const b = where.before == null ? -1 : rest.findIndex(n => String(n) === String(where.before));
+        rest.splice(b < 0 ? rest.length : b, 0, ...moved);
+        order = rest;
       } else throw new Error('bad move');
       if (order.join() !== now.join()) await scReq('PUT', `/playlists/${pl.id}`, { playlist: { tracks: order } });
       return order.map(String);
@@ -1352,6 +1374,30 @@ app.whenReady().then(async () => {
     if (fn === 'remove') { fs.rmSync(path.join(SKIN_DIR, skinName(name)), { force: true }); return true; }
     if (fn === 'folder') { shell.openPath(SKIN_DIR); return true; }
     throw new Error('unknown skins call');
+  });
+
+  // ---- MilkDrop presets you added (Butterchurn .json presets) in the Presets folder
+  // (%APPDATA%/Soranix/Presets). list -> names / read(name) -> text / add(name, text) / remove(name) /
+  // folder (opens it). The page checks and rebuilds each preset before MilkDrop uses it (mdClean).
+  const PRESET_DIR = path.join(app.getPath('userData'), 'Presets');
+  const presetFile = n => {
+    const b = path.basename(String(n || '')).replace(/\.json$/i, '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
+    if (!b || b.length > 180 || /^\.+$/.test(b)) throw new Error('not a preset name');
+    return path.join(PRESET_DIR, b + '.json');
+  };
+  ipcMain.handle('presets', async (_e, fn, name, text) => {
+    fs.mkdirSync(PRESET_DIR, { recursive: true });
+    if (fn === 'list') return fs.readdirSync(PRESET_DIR).filter(f => /\.json$/i.test(f)).map(f => f.slice(0, -5)).sort((a, b) => a.localeCompare(b));
+    if (fn === 'read') { const f = presetFile(name); if (fs.statSync(f).size > 2e6) throw new Error('preset too big'); return fs.readFileSync(f, 'utf8'); }
+    if (fn === 'add') {
+      const t = String(text || '');
+      if (t.length > 2e6) throw new Error('preset too big');
+      const p = JSON.parse(t); if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('not a Butterchurn preset');
+      const f = presetFile(name); fs.writeFileSync(f, t); return path.basename(f, '.json');
+    }
+    if (fn === 'remove') { fs.rmSync(presetFile(name), { force: true }); return true; }
+    if (fn === 'folder') { shell.openPath(PRESET_DIR); return true; }
+    throw new Error('unknown presets call');
   });
 
   // ---- Links: play a Spotify / YouTube Music / SoundCloud link in Soranix

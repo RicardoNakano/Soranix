@@ -9,7 +9,23 @@ powershell -ExecutionPolicy Bypass -File publish.ps1 -NotesFile notes.md
 ## To do
 
 - Later (once nobody is on 1.0.327-1.0.329): remove the old-name launcher from the installer (`installer\oldname.cs`, the OldNameLauncher component in `installer\Soranix.wxs`, its lines in `build-msi.ps1`).
+- **Later: .milk presets.** milkdrop-preset-converter 0.1.2 (MIT) is in devDependencies; the checker accepts its output (113 of 117 sample .milk files converted from projectM's cream-of-the-crop). Left: rerun the checker tests after the last edit, copy the converter to vendor/ and load it, convert dropped / loaded .milk files, test in the app, About credits.
 - **Later: improve listening to line up lyrics.** It's sure on about half of songs (none wrong so far); dense rap, some Arabic songs and Nirvana were left alone. Ideas: a calmer "listening" sign than the red/green blink, more songs to tune on, a better voice detector.
+- **Later: Deus Ex Amp skin.** No song title in the display, empty kbps / kHz, EQ sliders not visible, the playlist has no time. (Winamp5 Classified is fine.)
+- **Later: Spotify Liked Songs reorder.** Not possible with the Web API (skipped on purpose; SoundCloud Likes can't be reordered either).
+
+## Done (shipped in 1.0.340)
+
+- **Visualizer window (vz).** Main menu > Visualizer window; 17 looks (VZ_STYLES in app.js: fire, silver, mirror, scope, waterfall, circle, classic, rainbow, neon, leds, line, stars, tunnel, ring, phase, fountain, plasma), ◀ ▶ 🎲 buttons, right-click: pick a look / New look with every song. Resizable (size saved), wears the skin, reopens if it was open.
+- **Drag to reorder songs.** Spotify own playlists (was broken by the native-draggable rows; now native drag events, PUT /playlists/{id}/items with range_start / insert_before) and SoundCloud own playlists (scDropSongs in ytm.js, moveInPlaylist in main.js, reverts if refused). Liked Songs / SoundCloud Likes: not possible.
+- **Windows open on screen.** A window whose title bar isn't fully on one screen opens centred on the player's screen (titleOnScreen / centreOnScreen / bringOnScreen). Checked with a simulated second screen.
+- **Long menus scroll** (menuScroller): ▲ / ▼ hover zones and the mouse wheel.
+- **Library header says Spotify** (was Your Library).
+- **Lighter.** layer-shown IPC: nothing drawn while minimized / in the tray; player spellcheck off; the hidden open.spotify.com page skips reCAPTCHA and trackers and closes after 60 s (was 5 min). Measured on the built app: idle 763 MB -> 508 MB, 12 -> 10 processes, playing minimized 1.18% -> 0.53% CPU.
+- **README refreshed** (PR on docs/readme-refresh): new screenshots of the three modes, a skin, Visualizer, MilkDrop, Get presets, lyrics themes, Upload lyrics, mini mode, About.
+- **more MilkDrop presets.** Right-click MilkDrop (or the visualizer) > MilkDrop presets: Get more presets (a window listing Butterchurn's preset collection, butterchurn-presets 2.4.7 via jsDelivr: 1,510 presets Soranix doesn't ship; search, click to try it live, Add keeps it, Add all keeps every one shown, 4 downloads at a time, asks first above 20), Load a preset file (.json), Open the presets folder (%APPDATA%/Soranix/Presets), Only my presets, Remove (yours). Dropping .json presets on Soranix adds them; .milk files are refused with a note (they need converting; the converter package wasn't added). Safety: Butterchurn runs a preset's equations as JavaScript, so every preset not shipped with Soranix is rebuilt first (mdClean in app.js): numbers-only settings, shaders as text, equations checked word by word (MilkDrop math only, calls only to Math / Butterchurn functions, every [index] forced to a number). 1,752 of the collection's 1,754 pass and compute exactly the same as before (checked on every equation); harmful test files were refused and nothing ran. Checked in the app: list, try, Add, Add all (16), a file read fresh from disk, Only my presets, Remove, with and without a skin. Not checked: Add all of the whole 1,510.
+- **MIT license.** LICENSE file, "license": "MIT" in package.json, a License section in the README (answers issue #2 from brandonpierce; close it once pushed). publish.ps1 only commits package.json, so commit everything first when releasing.
+- **skinned equalizer AUTO / PRESETS.** A general rule for the EQ buttons reset their picture position, so AUTO and PRESETS (and ON when switched off) showed the top-left corner of eqmain.bmp. Checked with Winamp5 Classified, ON / AUTO off and on.
 
 ## Done (shipped in 1.0.339)
 
