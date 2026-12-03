@@ -61,7 +61,7 @@ jobs:
         env:
           PYTHON: python
 
-      - name: Smoke test (starts and stays up for 25 s)
+      - name: Smoke test (starts, stays up for 25 s, no start-up error)
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -78,6 +78,9 @@ jobs:
             [ -f "$f" ] && { echo "----- page log: $f"; cat "$f"; }
           done
           pkill -f "$BIN" || true
+          # a file missing from the package stops main.js's start-up half-way (the player page
+          # never loads) while the app keeps running, so "still up" alone doesn't catch it
+          if grep -q -E "UnhandledPromiseRejection|ENOENT.*[Rr]esources/app/" run.log; then echo "::error::Soranix's start-up failed (see the app output above)"; ALIVE=0; fi
           [ "$ALIVE" = 1 ]
 
       - name: Note about Mac playback
