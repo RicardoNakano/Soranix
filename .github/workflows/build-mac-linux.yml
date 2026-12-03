@@ -10,23 +10,17 @@ on:
         description: Also publish a GitHub Release (pre-release) with the packages
         type: boolean
         default: false
+      mac:
+        description: Build for Mac too (GitHub's Macs can take long to start)
+        type: boolean
+        default: false
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            target: --mac
-            files: dist/*.dmg
-            name: Soranix-macOS
-          - os: ubuntu-latest
-            target: --linux
-            files: |
-              dist/*.AppImage
-              dist/*.deb
-            name: Soranix-Linux
+        include: ${{ fromJSON(inputs.mac && '[{"os":"macos-latest","target":"--mac","files":"dist/*.dmg","name":"Soranix-macOS"},{"os":"ubuntu-latest","target":"--linux","files":"dist/*.AppImage\ndist/*.deb","name":"Soranix-Linux"}]' || '[{"os":"ubuntu-latest","target":"--linux","files":"dist/*.AppImage\ndist/*.deb","name":"Soranix-Linux"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
@@ -175,7 +169,12 @@ jobs:
             gh release upload "v$V" out/* --clobber
             BODY=$(gh release view "v$V" --json body --jq .body)
             # notes that already name the Mac download were done before (by hand or by this job)
-            if ! grep -q "arm64.dmg" <<< "$BODY"; then
+            if ! ls out/*.dmg > /dev/null 2>&1; then
+              if ! grep -q "amd64.deb" <<< "$BODY"; then
+                printf '%s\n\n## Linux (test build)\n\n%s\n' "$BODY" "$(sed "s/<version>/$V/g" .github/release-linux-section.md)" > notes.md
+                gh release edit "v$V" --notes-file notes.md
+              fi
+            elif ! grep -q "arm64.dmg" <<< "$BODY"; then
               SECTION=$(sed "s/<version>/$V/g" .github/release-mac-linux-section.md)
               if [ "$SIGNED" = "true" ]; then
                 SECTION=$(sed '/<!--unsigned-->/,/<!--\/unsigned-->/d' <<< "$SECTION")

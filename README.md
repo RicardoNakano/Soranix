@@ -1,6 +1,6 @@
 # Soranix
 
-**A classic-style desktop music player for Spotify Premium, YouTube Music and SoundCloud on Windows, now also on Mac and Linux (test builds).**
+**A classic-style desktop music player for Spotify Premium, YouTube Music and SoundCloud on Windows, now also on Linux (test build).**
 Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synced lyrics, playlists that mix songs from all three services, a Discord "Listening to" activity, Last.fm scrobbling, and a design built around one goal: use as few Spotify requests as possible, so you don't hit Spotify's cooldowns.
 
 **Spotify mode** (green):
@@ -28,8 +28,6 @@ Everything is on the [Releases page](../../releases/latest).
 | System | File |
 |---|---|
 | Windows | `Soranix-<version>.msi` |
-| Mac with Apple Silicon (M1 or newer) | `Soranix-<version>-arm64.dmg` |
-| Mac with Intel | `Soranix-<version>-x64.dmg` |
 | Ubuntu / Debian / Mint | `soranix_<version>_amd64.deb` |
 | Other Linux (x64) | `Soranix-<version>-x86_64.AppImage` |
 
@@ -42,7 +40,9 @@ Download the `.msi` and run it.
 - A newer MSI upgrades the installed copy. Uninstalling keeps your login and settings (`%APPDATA%\Soranix`).
 - **Updates:** from version 1.0.327 on, Soranix checks this repo's Releases twice a day and **asks before installing** anything. When you press **Install**, it downloads the new MSI, checks its SHA-256 fingerprint against the one published with the release, then closes, updates and starts again. **Settings > Check for updates** checks right away.
 
-### Mac (test build)
+### Mac (on hold)
+
+There is no Mac download for the current version yet. When there is one:
 
 1. Open the `.dmg` and drag **Soranix** to **Applications**.
 2. The app isn't signed by Apple yet, so run this once in Terminal:
@@ -224,7 +224,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-msi.ps1   # dist\Sorani
 - `powershell -ExecutionPolicy Bypass -File publish.ps1 -NotesFile notes.md` publishes a release in one step. It raises the version, builds the exe and MSI, writes the MSI's `.sha256` fingerprint, pushes, and creates the GitHub release that installed copies update from.
 - Set `SORANIX_DEBUG=1` to open remote debugging on port 9229.
 
-**Mac and Linux:** GitHub Actions builds them (Actions > **Build Mac & Linux** > Run workflow). Tick **Also publish a GitHub Release** to add the `.dmg`, `.deb` and AppImage files to this version's release. For Spotify to play on Mac, add the castLabs EVS account as the repository secrets `EVS_ACCOUNT_NAME` and `EVS_PASSWD`. On a Mac or Linux machine you can also build locally:
+**Mac and Linux:** GitHub Actions builds them (Actions > **Build Mac & Linux** > Run workflow). Tick **Also publish a GitHub Release** to add the `.deb` and AppImage files (and the `.dmg` files, if you also tick **Build for Mac too**) to this version's release. For Spotify to play on Mac, add the castLabs EVS account as the repository secrets `EVS_ACCOUNT_NAME` and `EVS_PASSWD`. On a Mac or Linux machine you can also build locally:
 
 ```bash
 npm ci
