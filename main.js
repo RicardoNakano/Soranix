@@ -1,6 +1,6 @@
 // Soranix desktop shell (castLabs Electron, which can play Spotify's protected audio).
 //
-// One frameless, see-through window covers the screen's work area. Only the Soranix
+// One frameless, see-through window spans the displays. Only the Soranix
 // windows drawn by the page are visible; everywhere else the mouse passes straight
 // through to the desktop and other apps, so the player windows float freely like a
 // classic desktop player. The page is served from http://127.0.0.1:8888/ (the Redirect
@@ -284,17 +284,19 @@ app.whenReady().then(async () => {
     }
   }
 
-  // The see-through layer spans every monitor (the box around all their work areas), so
-  // Soranix windows can be dragged from one screen to another like normal windows.
+  // Keep the layer anchored to full display bounds. Normal windows still use the work areas.
   const span = () => {
     const ds = screen.getAllDisplays();
-    const L = Math.min(...ds.map(d => d.workArea.x)), T = Math.min(...ds.map(d => d.workArea.y));
-    const R = Math.max(...ds.map(d => d.workArea.x + d.workArea.width)), B = Math.max(...ds.map(d => d.workArea.y + d.workArea.height));
+    const L = Math.min(...ds.map(d => d.bounds.x)), T = Math.min(...ds.map(d => d.bounds.y));
+    const R = Math.max(...ds.map(d => d.bounds.x + d.bounds.width)), B = Math.max(...ds.map(d => d.bounds.y + d.bounds.height));
     const prim = screen.getPrimaryDisplay().id;
     return {
       bounds: { x: L, y: T, width: R - L, height: B - T },
-      // each monitor's usable area in page coordinates, for snapping and keeping windows visible
-      displays: ds.map(d => ({ x: d.workArea.x - L, y: d.workArea.y - T, w: d.workArea.width, h: d.workArea.height, primary: d.id === prim })),
+      displays: ds.map(d => ({
+        id: d.id, primary: d.id === prim, scaleFactor: d.scaleFactor,
+        x: d.workArea.x - L, y: d.workArea.y - T, w: d.workArea.width, h: d.workArea.height,
+        fx: d.bounds.x - L, fy: d.bounds.y - T, fw: d.bounds.width, fh: d.bounds.height,
+      })),
     };
   };
   const first = span().bounds;
@@ -330,6 +332,8 @@ app.whenReady().then(async () => {
     if (IS_WIN && Date.now() - playerBlurAt < 400 && Date.now() - shownAt > 1000) { playerBlurAt = 0; minimizePlayer(); return; }
     win.moveTop(); win.focus();
   });
+  // A blur caused by minimizing must not turn the next taskbar restore into another minimize.
+  host.on('minimize', () => { shownAt = Date.now(); });
   app.on('browser-window-blur', (_e, w) => { if (w === win) playerBlurAt = Date.now(); });
   host.on('closed', () => quitApp());
 
@@ -381,6 +385,7 @@ app.whenReady().then(async () => {
     parent: IS_MAC ? undefined : host, skipTaskbar: true,
     x: first.x, y: first.y, width: first.width, height: first.height,
     frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+    enableLargerThanScreen: IS_MAC,
     resizable: false, movable: false, maximizable: false, fullscreenable: false,
     title: 'Soranix', icon: ICON, show: false,
     webPreferences: {
@@ -405,7 +410,8 @@ app.whenReady().then(async () => {
   // Minimize to tray: minimizing hides Soranix from the taskbar; its tray icon brings it back
   if (!IS_MAC) host.on('minimize', () => { if (TRAY.tray && tray) setTimeout(hideToTray, 120); });   // (Windows ignores a hide mid-minimize)
   // Windows forgets the buttons when the taskbar restarts or the window is restored: set them again
-  host.on('show', setThumbar); host.on('restore', setThumbar);
+  host.on('show', setThumbar);
+  host.on('restore', () => { shownAt = Date.now(); setThumbar(); });
 
   // page log, for troubleshooting: %APPDATA%/soranix/soranix.log (kept small)
   const logFile = path.join(app.getPath('userData'), 'soranix.log');
@@ -423,21 +429,19 @@ app.whenReady().then(async () => {
     e.preventDefault(); openLink(url);
   });
 
-  // The layer's real shape: just the Soranix windows (plus open menus / dialogs), so
-  // screenshot tools and other window pickers see the desktop and other apps everywhere else.
-  // Spotify's login page gets the full rectangle.
-  let shapeKey = '', shapeRects = [];
-  const setShape = rects => {
+  // Share the shape between the native window region and cursor polling. On macOS
+  // only cursor polling is available. Linux needs a tiny region when nothing is shown.
+  let shapeKey = '', shapeRects = [], normalOnTop = false, visualizerFullscreen = false;
+  const setShape = (rects, force = false) => {
     if (!win || win.isDestroyed()) return;
-    const key = JSON.stringify(rects || []);
-    if (key === shapeKey) return;
-    shapeKey = key; shapeRects = rects || [];
-    try { win.setShape(rects && rects.length ? rects : []); } catch (e) { console.error('setShape', e); }
+    const key = JSON.stringify(rects);
+    if (!force && key === shapeKey) return;
+    shapeKey = key; shapeRects = rects;
+    if (!IS_MAC) {
+      try { win.setShape(rects); } catch (e) { console.error('setShape', e); }
+    }
   };
-  // an empty shape means "the whole rectangle"; on Linux, where the shape is the only thing
-  // letting clicks through, nothing visible must mean (almost) nothing covered instead
-  ipcMain.on('layer-shape', (_e, rects) => setShape(IS_LINUX && !(rects && rects.length) ? [{ x: 0, y: 0, width: 1, height: 1 }] : rects));
-  win.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !String(d.url).startsWith(ORIGIN)) setShape([]); });
+  const emptyShape = IS_LINUX ? [{ x: 0, y: 0, width: 1, height: 1 }] : [];
 
   // Equalizer: eq-frame.js runs where each service's sound is, put there when the page loads and
   // told the settings when they change:
@@ -501,17 +505,76 @@ app.whenReady().then(async () => {
   // from its mouse moves, but while another app (a game, say) has the keyboard, Windows sends
   // the page no mouse moves, so the first click fell through and only brought Soranix forward.
   // So the mouse position is also checked here against the areas the page covers.
-  let pageOver = false, polledOver = false;
-  const applyHover = () => { if (!IS_LINUX && win && !win.isDestroyed()) win.setIgnoreMouseEvents(!(pageOver || polledOver), { forward: true }); };
-  ipcMain.on('ui-hover', (_e, over) => { pageOver = !!over; applyHover(); });
+  let pageOver = false, polledOver = false, layerQuitting = false;
+  const layerVisible = () => !layerQuitting && win && !win.isDestroyed() &&
+    win.isVisible() && !win.isMinimized() && !host.isDestroyed() && !host.isMinimized();
+  const applyHover = () => {
+    if (!IS_LINUX && win && !win.isDestroyed()) {
+      win.setIgnoreMouseEvents(!layerVisible() || !(polledOver || (!visualizerFullscreen && pageOver)), { forward: true });
+    }
+  };
+  function cursorOverShape(p) {
+    const b = win.getBounds(), x = p.x - b.x, y = p.y - b.y;
+    return shapeRects.some(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+  }
+  const setFullscreenLevel = active => {
+    if (active === visualizerFullscreen) return;
+    visualizerFullscreen = active;
+    if (active) win.setAlwaysOnTop(true, 'screen-saver');
+    else {
+      win.setAlwaysOnTop(false);
+      if (normalOnTop) win.setAlwaysOnTop(true, 'floating');
+    }
+    pageOver = false;
+  };
+  const leaveFullscreen = () => {
+    if (!visualizerFullscreen || !win || win.isDestroyed()) return;
+    setFullscreenLevel(false);
+    setShape(emptyShape);
+    polledOver = false;
+    applyHover();
+    if (!win.webContents.isCrashed()) win.webContents.send('fullscreen-exit');
+  };
+  ipcMain.on('layer-shape', (e, rects, fullscreen) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents || !Array.isArray(rects)) return;
+    if (fullscreen && !layerVisible()) {
+      win.webContents.send('fullscreen-exit');
+      return;
+    }
+    setShape(rects.length ? rects : emptyShape);
+    setFullscreenLevel(fullscreen === true && rects.length > 0);
+    if (!IS_LINUX) {
+      polledOver = layerVisible() && cursorOverShape(screen.getCursorScreenPoint());
+      applyHover();
+    }
+  });
+  host.on('minimize', leaveFullscreen);
+  win.on('minimize', leaveFullscreen);
+  win.on('hide', leaveFullscreen);
+  app.on('before-quit', () => { layerQuitting = true; leaveFullscreen(); });
+  win.webContents.on('did-start-navigation', d => {
+    if (!d.isMainFrame || d.isSameDocument) return;
+    leaveFullscreen();
+    if (!String(d.url).startsWith(ORIGIN)) setShape([]);
+  });
+  win.webContents.on('render-process-gone', () => {
+    leaveFullscreen();
+    setShape(emptyShape);
+    pageOver = polledOver = false;
+    applyHover();
+  });
+  ipcMain.on('ui-hover', (e, over) => {
+    if (win && !win.isDestroyed() && e.sender === win.webContents) { pageOver = !!over; applyHover(); }
+  });
   if (!IS_LINUX) setInterval(() => {
-    if (!win || win.isDestroyed() || !win.isVisible()) return;
-    const p = screen.getCursorScreenPoint(), b = win.getBounds(), x = p.x - b.x, y = p.y - b.y;
-    const over = shapeRects.some(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+    if (!layerVisible()) return;
+    const p = screen.getCursorScreenPoint(), over = cursorOverShape(p);
     if (over !== polledOver) { polledOver = over; applyHover(); }
     // over the taskbar (the part of a screen outside its work area): a preview may show
-    const d = screen.getDisplayNearestPoint(p), wa = d.workArea;
-    if (p.x < wa.x || p.y < wa.y || p.x >= wa.x + wa.width || p.y >= wa.y + wa.height || PREVIEW.keys) PREVIEW.until = Date.now() + 1500;
+    if (!visualizerFullscreen) {
+      const wa = screen.getDisplayNearestPoint(p).workArea;
+      if (p.x < wa.x || p.y < wa.y || p.x >= wa.x + wa.width || p.y >= wa.y + wa.height || PREVIEW.keys) PREVIEW.until = Date.now() + 1500;
+    }
   }, 40);
   // Balance: a tiny helper sets the left/right volume of Soranix's own sound in Windows
   // (the same per-app volume the Windows mixer uses). It quits when Soranix does.
@@ -549,7 +612,10 @@ app.whenReady().then(async () => {
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   // Settings > Always on top: keep the Soranix windows above other apps
-  ipcMain.on('on-top', (_e, on) => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(!!on, 'floating'); });
+  ipcMain.on('on-top', (_e, on) => {
+    normalOnTop = !!on;
+    if (win && !win.isDestroyed() && !visualizerFullscreen) win.setAlwaysOnTop(normalOnTop, 'floating');
+  });
 
   // Settings > Lower music while someone talks: how much quieter (0 = off)
   ipcMain.on('duck', (_e, v) => {
@@ -1567,7 +1633,7 @@ app.whenReady().then(async () => {
   const blank = () => { try { host.setOpacity(0); } catch {} host.webContents.executeJavaScript("document.getElementById('i').classList.remove('on')").catch(() => {}); };
   let snapping = false;
   const snap = async () => {
-    if (snapping || !player || dragging || !win.isVisible() || host.isMinimized()) return;
+    if (snapping || !player || dragging || visualizerFullscreen || !layerVisible()) return;
     snapping = true;
     try {
       const img = await win.webContents.capturePage({ x: Math.round(player.x), y: Math.round(player.y), width: Math.round(player.w), height: Math.round(player.h) });
@@ -1597,10 +1663,15 @@ app.whenReady().then(async () => {
     if (!win || win.isDestroyed()) return;
     const sp = span();
     win.setBounds(sp.bounds);
+    if (shapeKey) setShape(shapeRects, true);
     win.webContents.send('displays', sp.displays);
   };
   let fitTimer = 0;
-  const fitSoon = () => { clearTimeout(fitTimer); fitTimer = setTimeout(fit, 300); };
+  const fitSoon = () => {
+    clearTimeout(fitTimer);
+    if (visualizerFullscreen) fit();
+    else fitTimer = setTimeout(fit, 300);
+  };
   screen.on('display-metrics-changed', fitSoon);
   screen.on('display-added', fitSoon);
   screen.on('display-removed', fitSoon);

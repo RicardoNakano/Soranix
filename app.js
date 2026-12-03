@@ -1587,6 +1587,7 @@ const winEl = k => $(`.win[data-win="${k}"]`);
 const isShown = k => !winEl(k).classList.contains('hidden');
 function showWin(k, on) {
   winEl(k).classList.toggle('hidden', !on);
+  if (k === 'md' && !on) mdFullscreen(null);
   const vis = LS.get('shown', { eq: false, pl: false, lib: true }); vis[k] = on; LS.set('shown', vis);
   $('#tog-eq').classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl')); $('#tog-eqz').classList.toggle('on', isShown('eqz'));
   if (on) focusWin(winEl(k));
@@ -1603,6 +1604,7 @@ function setZoom(z) {
   // windows docked to each other stay docked
   for (const key of WINS) {
     const w = winEl(key);
+    if (key === 'md' && MD.fullscreen) continue;
     w.style.left = Math.round(ax + (w.offsetLeft - ax) * k) + 'px';
     w.style.top = Math.round(ay + (w.offsetTop - ay) * k) + 'px';
   }
@@ -1616,9 +1618,13 @@ const crispZoom = n => +(n / (window.devicePixelRatio || 1)).toFixed(4);
 /* Monitors' usable areas in page coordinates. In the desktop app the page spans every
    monitor; in a browser it's just the page. */
 function displays() {
-  return S.displays?.length ? S.displays : [{ x: 0, y: 0, w: innerWidth, h: innerHeight, primary: true }];
+  return S.displays?.length ? S.displays : [{
+    id: 0, primary: true, scaleFactor: devicePixelRatio,
+    x: 0, y: 0, w: innerWidth, h: innerHeight, fx: 0, fy: 0, fw: innerWidth, fh: innerHeight,
+  }];
 }
 const primaryDisplay = () => displays().find(d => d.primary) || displays()[0];
+const displayBounds = d => ({ x: d.fx, y: d.fy, width: d.fw, height: d.fh });
 const displayOf = el => {
   const cx = el.offsetLeft + Math.min(el.offsetWidth / 2, 60), cy = el.offsetTop + 8;
   return displays().find(d => cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h) || null;
@@ -1629,6 +1635,7 @@ function keepVisible() {
   let n = 0;
   for (const k of WINS) {
     const el = winEl(k);
+    if (k === 'md' && MD.fullscreen) continue;
     if (el.classList.contains('hidden') || displayOf(el)) continue;
     const d = primaryDisplay();
     el.style.left = d.x + 24 + n * 24 + 'px'; el.style.top = d.y + 24 + n * 24 + 'px'; n++;
@@ -1662,22 +1669,35 @@ function reportPlayer(dragging = false) {
 let lastShape = '';
 function reportShape() {
   if (!window.desktop?.layerShape) return;
+  const full = MD.fullscreen;
+  const popupRects = () => $$('.menu, .svcfly, .dlg-back.dlg-float, .dlg-back:not(.dlg-float) > .dlg');
+  const rectOfElement = el => {
+    const r = el.getBoundingClientRect(), M = 10; // room for the soft shadow
+    const x = Math.max(0, Math.floor(r.left) - M), y = Math.max(0, Math.floor(r.top) - M);
+    return { x, y, width: Math.min(innerWidth, Math.ceil(r.right) + M) - x, height: Math.min(innerHeight, Math.ceil(r.bottom) + M) - y };
+  };
   let rects;
-  if ($('.dlg-back:not(.dlg-float)')) rects = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
-  else {
-    const M = 10; // room for the soft shadow under each window
-    rects = [...$$('.win:not(.hidden)'), ...$$('.menu'), ...$$('.svcfly')].map(el => {
-      const r = el.getBoundingClientRect();
-      const x = Math.max(0, Math.floor(r.left) - M), y = Math.max(0, Math.floor(r.top) - M);
-      return { x, y, width: Math.ceil(r.right) + M - x, height: Math.ceil(r.bottom) + M - y };
-    }).filter(r => r.width > 0 && r.height > 0);
+  if (full) {
+    rects = full.displayIds.map(id => displays().find(d => d.id === id)).filter(Boolean).map(displayBounds);
+    rects.push(...popupRects().map(rectOfElement));
+  } else if ($('.dlg-back:not(.dlg-float)')) {
+    rects = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
+  } else {
+    rects = [...$$('.win:not(.hidden)'), ...popupRects()].map(rectOfElement);
   }
-  const key = JSON.stringify(rects);
-  if (key !== lastShape) { lastShape = key; window.desktop.layerShape(rects); }
+  rects = rects.filter(r => r.width > 0 && r.height > 0);
+  const key = JSON.stringify([!!full, rects]);
+  if (key !== lastShape) { lastShape = key; window.desktop.layerShape(rects, !!full); }
 }
 // cheap check a few times a second (windows move, menus open, dialogs appear, sizes change)
 if (window.desktop) setInterval(reportShape, 150);
-function savePos() { LS.set('pos', Object.fromEntries(WINS.map(k => [k, [winEl(k).offsetLeft, winEl(k).offsetTop]]))); reportPlayer(); }
+function savePos() {
+  LS.set('pos', Object.fromEntries(WINS.map(k => {
+    const el = winEl(k), saved = k === 'md' && MD.fullscreen?.saved;
+    return [k, saved ? [parseFloat(saved.left) || 0, parseFloat(saved.top) || 0] : [el.offsetLeft, el.offsetTop]];
+  })));
+  reportPlayer();
+}
 // the music service of this start, once chosen (windows reopened at start wait for it)
 S.svcChosen = new Promise(r => { S.svcChosenNow = r; });
 function setupWindows() {
@@ -1685,8 +1705,14 @@ function setupWindows() {
   // would land on the main monitor, the only one known until then)
   S.displaysReady = Promise.resolve();
   if (window.desktop?.getDisplays) {
-    S.displaysReady = window.desktop.getDisplays().then(d => { S.displays = d; keepVisible(); reportPlayer(); }).catch(() => {});
-    window.desktop.onDisplays(d => { S.displays = d; keepVisible(); reportPlayer(); });
+    const updateDisplays = d => {
+      S.displays = d;
+      $('#md-dual').hidden = !mdCanSpan();
+      if (MD.fullscreen) { mdFitFullscreen(); closeMenus(); }
+      keepVisible(); reportPlayer(); reportShape();
+    };
+    S.displaysReady = window.desktop.getDisplays().then(updateDisplays).catch(() => {});
+    window.desktop.onDisplays(updateDisplays);
     setTimeout(() => reportPlayer(), 800);
   }
   // desktop app: classic 1x size by default (the size you use); browser: fit the window
@@ -1768,6 +1794,7 @@ function closeMenus(depth = 0) {
   if (!MENU) return;
   MENU.stack.splice(depth).forEach(m => m.el.remove());
   if (!depth) MENU = null;
+  if (MD.fullscreen) reportShape();
 }
 function openMenu(e, items) {
   e.stopPropagation?.(); e.preventDefault?.();
@@ -1787,10 +1814,15 @@ function showMenuLevel(items, x, y, depth, parentRect) {
   $('#desktop').appendChild(el);
   el.style.display = 'block';
   const W = el.offsetWidth, H = el.offsetHeight;
-  if (parentRect) { x = parentRect.right - 3; y = parentRect.top - 3; if (x + W > innerWidth) x = parentRect.left - W + 3; }
-  el.style.left = Math.max(2, Math.min(x, innerWidth - W - 2)) + 'px';
-  el.style.top = Math.max(2, Math.min(y, innerHeight - H - 2)) + 'px';
+  const area = mdMenuBounds(parentRect?.left ?? x, parentRect?.top ?? y);
+  if (parentRect) {
+    x = parentRect.right - 3; y = parentRect.top - 3;
+    if (x + W > area.x + area.width) x = parentRect.left - W + 3;
+  }
+  el.style.left = Math.max(area.x + 2, Math.min(x, area.x + area.width - W - 2)) + 'px';
+  el.style.top = Math.max(area.y + 2, Math.min(y, area.y + area.height - H - 2)) + 'px';
   MENU.stack[depth] = { el, items };
+  if (MD.fullscreen) reportShape();
   let hoverTimer = 0;
   el.addEventListener('mouseover', ev => {
     const d = ev.target.closest('.mi'); if (!d) return;
@@ -3770,7 +3802,10 @@ if (window.desktop) setTimeout(() => startAudioCapture(), 1500);
 
 /* ------------------------------------------------------------------ MilkDrop (Butterchurn)
    Butterchurn is an open-source WebGL remake of MilkDrop that runs the original presets. */
-const MD = { vis: null, presets: null, names: [], idx: 0, auto: LS.get('mdAuto', true), autoAt: 0, raf: 0, size: '', fake: null, full: null };
+const MD = {
+  vis: null, presets: null, names: [], idx: 0, auto: LS.get('mdAuto', true), autoAt: 0,
+  raf: 0, size: '', maxTexture: 0, fake: null, fullscreen: null, spanPair: null, hintTimer: 0,
+};
 function loadScript(src) {
   return new Promise((res, rej) => {
     if ([...document.scripts].some(s => s.src.endsWith(src))) return res();
@@ -3795,7 +3830,7 @@ function fakeAudio(ctx) {
 }
 async function ensureMilkdrop() {
   if (MD.vis) return true;
-  const msg = $('#md-msg');
+  const msg = $('#md-status');
   msg.textContent = 'Loading MilkDrop...';
   try {
     await loadScript('vendor/butterchurn.min.js');
@@ -3809,17 +3844,21 @@ async function ensureMilkdrop() {
   await startAudioCapture();
   const ctx = AUD.ctx || new AudioContext();
   const cv = $('#mdcv');
-  const w = Math.max(64, cv.clientWidth), h = Math.max(48, cv.clientHeight);
-  cv.width = Math.round(w * devicePixelRatio); cv.height = Math.round(h * devicePixelRatio);
-  // Butterchurn draws in real screen pixels: give it the canvas's pixel size
-  try { MD.vis = bc.createVisualizer(ctx, cv, { width: cv.width, height: cv.height, pixelRatio: 1, textureRatio: 1 }); }
-  catch (e) {
+  try {
+    // Match Butterchurn's context attributes because the first getContext call sets them.
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
+    if (!gl) throw new Error('WebGL 2 is unavailable');
+    MD.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const { width, height, meshWidth, meshHeight, key } = mdRenderSize(Math.max(64, cv.clientWidth), Math.max(48, cv.clientHeight));
+    cv.width = width; cv.height = height;
+    MD.vis = bc.createVisualizer(ctx, cv, { width, height, meshWidth, meshHeight, pixelRatio: 1, textureRatio: 1 });
+    MD.size = key;
+  } catch (e) {
     msg.textContent = GPUS && !GPUS.active ? 'MilkDrop needs hardware acceleration, which is off: turn it on in Settings > Hardware acceleration.'
       : 'Your graphics card did not start WebGL: ' + e.message;
     return false;
   }
   if (AUD.src) MD.vis.connectAudio(AUD.src); else MD.vis.connectAudio(MD.fake = fakeAudio(ctx));
-  MD.size = w + 'x' + h;
   msg.textContent = '';
   mdPreset(Math.floor(Math.random() * MD.names.length), 0);
   return true;
@@ -3833,14 +3872,28 @@ function mdPreset(i, blend = 2.7) {
   MD.autoAt = performance.now();
 }
 let mdLast = 0;
+function mdRenderSize(w, h) {
+  const rw = w * devicePixelRatio, rh = h * devicePixelRatio;
+  // Budget the whole backing canvas, including the gaps in a staggered span.
+  const limit = Math.min(3840, MD.maxTexture), budget = 6000000;
+  const scale = Math.min(1, limit / rw, limit / rh, Math.sqrt(budget / (rw * rh)));
+  const width = Math.max(1, Math.floor(rw * scale)), height = Math.max(1, Math.floor(rh * scale));
+  const meshWidth = MD.fullscreen ? Math.max(1, Math.min(96, Math.round(36 * (rw / rh)))) : 48;
+  return { width, height, meshWidth, meshHeight: 36, key: width + 'x' + height + ':' + meshWidth };
+}
 function mdFrame(now) {
   if (!MD.vis || !isShown('md')) { MD.raf = 0; return; }
   if (document.visibilityState === 'hidden' || now - mdLast < 1000 / 60 - 2) { MD.raf = requestAnimationFrame(mdFrame); return; }
   mdLast = now;
-  const cv = $('#mdcv'), w = cv.clientWidth, h = cv.clientHeight, key = w + 'x' + h;
-  if (key !== MD.size && w > 0 && h > 0) {
-    MD.size = key; cv.width = Math.round(w * devicePixelRatio); cv.height = Math.round(h * devicePixelRatio);
-    MD.vis.setRendererSize(cv.width, cv.height);
+  const cv = $('#mdcv'), w = cv.clientWidth, h = cv.clientHeight;
+  if (w > 0 && h > 0) {
+    const { width, height, meshWidth, meshHeight, key } = mdRenderSize(w, h);
+    if (key !== MD.size) {
+      if (cv.width !== width) cv.width = width;
+      if (cv.height !== height) cv.height = height;
+      MD.vis.setRendererSize(width, height, { meshWidth, meshHeight });
+      MD.size = key;
+    }
   }
   if (MD.auto && performance.now() - MD.autoAt > 20000) mdPreset(Math.floor(Math.random() * MD.names.length));
   try { MD.vis.render(); } catch {}
@@ -3848,7 +3901,7 @@ function mdFrame(now) {
 }
 async function toggleMilkdrop(on = !isShown('md')) {
   showWin('md', on);
-  if (!on) { if (MD.full) mdFullscreen(false); return; }
+  if (!on || MD.fullscreen) return;
   const w = winEl('md');
   if (!wasMoved('md')) placeFree(w); else fitOnScreen(w);
   if (await ensureMilkdrop() && !MD.raf) MD.raf = requestAnimationFrame(mdFrame);
@@ -3882,8 +3935,8 @@ function visLyricsTick() {
   if (VL.key !== S.track.uri) { visLyricsLoad(S.track); }
   const L2 = VL.lines;
   if (!L2 || !L2.length) { if (box.classList.contains('on')) box.classList.remove('on'); return; }
-  // text size follows the stage, so fullscreen gets big lyrics
-  const h = $('#md-stage').clientHeight, size = Math.round(Math.max(13, Math.min(64, h / 11)));
+  // In a span the overlays occupy only the origin display.
+  const h = $('#md-overlays').clientHeight, size = Math.round(Math.max(13, Math.min(64, h / 11)));
   if (size !== VL.size) { VL.size = size; box.style.setProperty('--lyr-size', size + 'px'); }
   const pos = curPos() + LYR_BASE + LYR.offset;
   let i = -1;
@@ -3896,19 +3949,117 @@ function visLyricsTick() {
   $('.nxt', box).textContent = nxt;
 }
 
-/* "Fullscreen": the window fills the screen it is on; Esc or double-click to go back. */
-function mdFullscreen(on = !MD.full) {
-  const w = winEl('md');
-  if (on) {
-    const d = displayOf(w) || primaryDisplay();
-    MD.full = { l: w.style.left, t: w.style.top, w: w.style.width, h: w.style.height };
-    Object.assign(w.style, { left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
-    w.classList.add('md-full'); focusWin(w);
-  } else if (MD.full) {
-    Object.assign(w.style, { left: MD.full.l, top: MD.full.t, width: MD.full.w, height: MD.full.h });
-    MD.full = null; w.classList.remove('md-full');
+const mdCanSpan = () => window.desktop?.canSpanDisplays && displays().length >= 2;
+function mdNeighbor(origin) {
+  // Prefer a shared edge to a corner, then the shortest gap and closest centers.
+  const rank = d => {
+    const dx = Math.max(0, d.fx - origin.fx - origin.fw, origin.fx - d.fx - d.fw);
+    const dy = Math.max(0, d.fy - origin.fy - origin.fh, origin.fy - d.fy - d.fh);
+    const overlapX = Math.min(d.fx + d.fw, origin.fx + origin.fw) - Math.max(d.fx, origin.fx);
+    const overlapY = Math.min(d.fy + d.fh, origin.fy + origin.fh) - Math.max(d.fy, origin.fy);
+    const edge = overlapY > 0 ? 0 : overlapX > 0 ? 1 : 2;
+    const centers = Math.hypot(d.fx + d.fw / 2 - origin.fx - origin.fw / 2, d.fy + d.fh / 2 - origin.fy - origin.fh / 2);
+    return { d, gap: Math.hypot(dx, dy), edge, centers };
+  };
+  return displays().filter(d => d.id !== origin.id).map(rank)
+    .sort((a, b) => a.gap - b.gap || a.edge - b.edge || a.centers - b.centers)[0]?.d;
+}
+function mdMenuBounds(x, y) {
+  if (MD.fullscreen) {
+    const d = displays().find(d => MD.fullscreen.displayIds.includes(d.id) &&
+      x >= d.fx && x < d.fx + d.fw && y >= d.fy && y < d.fy + d.fh);
+    if (d) return displayBounds(d);
   }
-  $('#md-full').textContent = MD.full ? 'Exit fullscreen' : 'Fullscreen';
+  return { x: 0, y: 0, width: innerWidth, height: innerHeight };
+}
+function mdFitFullscreen() {
+  const full = MD.fullscreen, all = displays();
+  const selected = full.displayIds.map(id => all.find(d => d.id === id)).filter(Boolean);
+  const origin = selected[0] || primaryDisplay();
+  if (full.mode === 'dual' && !mdCanSpan()) full.mode = 'single';
+  const pair = full.mode === 'dual' ? [origin, selected[1] || mdNeighbor(origin)] : [origin];
+  full.displayIds = pair.map(d => d.id);
+  const L = Math.min(...pair.map(d => d.fx)), T = Math.min(...pair.map(d => d.fy));
+  const R = Math.max(...pair.map(d => d.fx + d.fw)), B = Math.max(...pair.map(d => d.fy + d.fh));
+  const w = winEl('md');
+  Object.assign(w.style, { left: L + 'px', top: T + 'px', width: (R - L) + 'px', height: (B - T) + 'px' });
+  // Same rectangles as the native shape, including disconnected or staggered displays.
+  const path = pair.map(d => `M ${d.fx - L} ${d.fy - T} h ${d.fw} v ${d.fh} h ${-d.fw} Z`).join(' ');
+  w.style.clipPath = `path("${path}")`;
+  Object.assign($('#md-overlays').style, {
+    left: (origin.fx - L) + 'px', top: (origin.fy - T) + 'px', width: origin.fw + 'px', height: origin.fh + 'px',
+  });
+}
+function mdFullscreen(mode, pairIds) {
+  const w = winEl('md');
+  const previous = MD.fullscreen, stage = $('#md-stage'), hint = $('#md-hint');
+  if (mode) {
+    if (!isShown('md') || (mode === 'dual' && !mdCanSpan())) return;
+    const all = displays();
+    const current = all.find(d => d.id === previous?.displayIds[0]) || displayOf(w) || primaryDisplay();
+    if (pairIds) MD.spanPair = pairIds;
+    const preferred = mode === 'dual' && (pairIds || (previous?.mode === 'dual' ? previous.displayIds : MD.spanPair));
+    const pair = preferred && preferred.map(id => all.find(d => d.id === id));
+    let selected = [current];
+    if (pair && pair.every(Boolean)) {
+      const origin = pair.find(d => d.id === current.id) || pair.find(d => d.primary) || pair[0];
+      selected = [origin, pair.find(d => d.id !== origin.id)];
+    }
+    const { left, top, width, height } = w.style;
+    MD.fullscreen = { mode, displayIds: selected.map(d => d.id), saved: previous?.saved || { left, top, width, height } };
+    $('#desktop').classList.add('md-fullscreen');
+    w.classList.add('md-full'); focusWin(w);
+    mdFitFullscreen();
+    closeMenus();
+    stage.title = 'Double-click to exit fullscreen';
+    clearTimeout(MD.hintTimer);
+    hint.classList.remove('md-hint');
+    hint.textContent = (mode === 'dual' ? 'Dual-screen fullscreen' : 'Fullscreen') + ' · Esc or double-click to exit';
+    void hint.offsetWidth; // restart the fade when switching modes
+    hint.classList.add('md-hint');
+    MD.hintTimer = setTimeout(() => { hint.textContent = ''; }, 2800);
+  } else if (previous) {
+    MD.fullscreen = null;
+    Object.assign(w.style, previous.saved, { clipPath: '' });
+    $('#md-overlays').removeAttribute('style');
+    w.classList.remove('md-full');
+    $('#desktop').classList.remove('md-fullscreen');
+    stage.title = 'Double-click for fullscreen';
+    clearTimeout(MD.hintTimer);
+    hint.textContent = '';
+    closeMenus();
+    keepVisible();
+  } else {
+    return;
+  }
+  reportShape();
+}
+function mdFullscreenItems() {
+  const full = MD.fullscreen, all = displays();
+  const items = [{ label: 'MilkDrop fullscreen', check: full?.mode === 'single', disabled: !isShown('md'), fn: () => mdFullscreen('single') }];
+  if (mdCanSpan()) {
+    items.push({ label: 'MilkDrop fullscreen (2 screens)', check: full?.mode === 'dual', disabled: !isShown('md'), fn: () => mdFullscreen('dual') });
+    if (all.length > 2) {
+      const pairs = [], active = full?.mode === 'dual' ? full.displayIds : MD.spanPair;
+      const label = (d, i) => `Display ${i + 1}${d.primary ? ' (primary)' : ''}`;
+      all.forEach((d, i) => all.slice(i + 1).forEach((other, offset) => {
+        pairs.push({
+          label: `${label(d, i)} + ${label(other, i + offset + 1)}`,
+          check: active?.includes(d.id) && active?.includes(other.id),
+          fn: () => mdFullscreen('dual', [d.id, other.id]),
+        });
+      }));
+      items.push({ label: 'Span monitor pair', disabled: !isShown('md'), sub: pairs });
+    }
+  }
+  if (full) items.push({ label: 'Exit fullscreen', key: 'Esc', fn: () => mdFullscreen(null) });
+  return items;
+}
+function mdPresetItems() {
+  return [
+    { label: 'MilkDrop: random preset', disabled: !MD.vis, fn: () => mdPreset(Math.floor(Math.random() * MD.names.length)) },
+    { label: 'MilkDrop: change preset every 20 s', check: MD.auto, fn: () => $('#md-auto').click() },
+  ];
 }
 function setupMilkdrop() {
   // it was open: open it again (after switching between Spotify and YouTube Music, or a restart)
@@ -3918,9 +4069,19 @@ function setupMilkdrop() {
   $('#md-rand').onclick = () => mdPreset(Math.floor(Math.random() * MD.names.length));
   $('#md-auto').classList.toggle('on', MD.auto);
   $('#md-auto').onclick = () => { MD.auto = !MD.auto; LS.set('mdAuto', MD.auto); $('#md-auto').classList.toggle('on', MD.auto); MD.autoAt = performance.now(); };
-  $('#md-full').onclick = () => mdFullscreen();
-  $('#md-stage').addEventListener('dblclick', () => mdFullscreen());
-  addEventListener('keydown', e => { if (e.key === 'Escape' && MD.full) { mdFullscreen(false); e.preventDefault(); } }, true);
+  $('#md-full').onclick = () => mdFullscreen('single');
+  $('#md-dual').onclick = () => mdFullscreen('dual');
+  const stage = $('#md-stage');
+  stage.addEventListener('dblclick', () => mdFullscreen(MD.fullscreen ? null : 'single'));
+  stage.addEventListener('contextmenu', e => openMenu(e, [...mdFullscreenItems(), '-', ...mdPresetItems()]));
+  window.desktop?.onFullscreenExit?.(() => mdFullscreen(null));
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape' && MD.fullscreen) {
+      mdFullscreen(null);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
   // opened last time? reopen it
   if (isShown('md')) { winEl('md').classList.add('hidden'); toggleMilkdrop(true); }
 }
@@ -4657,9 +4818,8 @@ function visMenu(e) {
     { label: 'Off', check: S.visMode === 2, fn: () => pick(2) },
     '-',
     { label: isShown('md') ? 'Close MilkDrop' : 'Open MilkDrop', fn: () => toggleMilkdrop() },
-    { label: 'MilkDrop fullscreen', disabled: !isShown('md'), fn: () => mdFullscreen(true) },
-    { label: 'MilkDrop: random preset', disabled: !MD.vis, fn: () => mdPreset(Math.floor(Math.random() * MD.names.length)) },
-    { label: 'MilkDrop: change preset every 20 s', check: MD.auto, fn: () => $('#md-auto').click() },
+    ...mdFullscreenItems(),
+    ...mdPresetItems(),
   ]);
 }
 async function showSongInfo() {

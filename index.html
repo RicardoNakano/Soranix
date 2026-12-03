@@ -261,14 +261,21 @@
       <span class="tbtn" data-act="close" title="Close">&times;</span>
     </div>
     <div class="body md-body">
-      <div class="md-stage" id="md-stage" title="Double-click: fullscreen"><canvas id="mdcv"></canvas><div class="md-lyr" id="md-lyr"><div class="cur"></div><div class="nxt"></div></div><div class="md-msg" id="md-msg"></div></div>
-      <div class="md-bar">
+      <div class="md-stage" id="md-stage" title="Double-click for fullscreen">
+        <canvas id="mdcv"></canvas>
+        <div class="md-overlays" id="md-overlays">
+          <div class="md-lyr" id="md-lyr"><div class="cur"></div><div class="nxt"></div></div>
+          <div class="md-msg" id="md-msg" role="status"><div id="md-status"></div><div id="md-hint"></div></div>
+        </div>
+      </div>
+      <div class="md-bar" id="md-bar">
         <button class="btn sm" id="md-prev" title="Previous preset">&#9664;</button>
         <button class="btn sm" id="md-next" title="Next preset">&#9654;</button>
         <button class="btn sm" id="md-rand" title="Random preset">Random</button>
         <span class="npbtn" id="md-auto" title="Change preset every 20 seconds"><i></i>Auto</span>
         <span class="md-name" id="md-name"></span>
         <button class="btn sm" id="md-full" title="Fullscreen (Esc to leave)">Fullscreen</button>
+        <button class="btn sm" id="md-dual" title="Span two screens (Esc to leave)" hidden>Dual</button>
       </div>
     </div>
   </div>
