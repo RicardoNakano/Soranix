@@ -625,6 +625,76 @@ body.mini-mode .maingrip{display:none}
   color:transparent;-webkit-background-clip:text;background-clip:text;background-image:linear-gradient(90deg,#ffe08a,#ff9a6b 55%,#ff5f9e);
   filter:drop-shadow(0 0 6px #ff7a7a88);text-shadow:none}
 .lyrth-sunset .lyr-msg{color:#d8c6f0;font:italic 14px/1.6 Georgia,serif}
+/* Neon: synthwave night, cyan lines, the sung line glowing hot pink */
+.lyrth-neon .lyr-text,.lyrth-neon.mode-both .lyr-text{background:linear-gradient(180deg,#0d0221 0%,#1a0b3d 55%,#2d0b4e 100%);border-radius:6px;scrollbar-color:#ff3cac #1a0b3d}
+.lyrth-neon .lyr-line{font:bold 14px/1.45 'Trebuchet MS',Verdana,sans-serif;color:#5ee7ff;opacity:.6;letter-spacing:.5px}
+.lyrth-neon .lyr-line.past{color:#3a6e8a;opacity:.4}
+.lyrth-neon .lyr-line.next{color:#9ff3ff;opacity:.9}
+.lyrth-neon .lyr-line:hover{color:#fff;opacity:1}
+.lyrth-neon .lyr-line.on{opacity:1;font-size:17px}
+.lyrth-neon .lyr-line.on span,.lyrth-neon .lyr-line.on.words > span,.lyrth-neon .lyr-line.on.words .w,.lyrth-neon .lyr-line.on.words .w.ar{
+  color:#ff3cac;background:none;filter:none;text-shadow:0 0 6px #ff3cac,0 0 16px #ff3cac99}
+.lyrth-neon .lyr-msg,.lyrth-neon .lyr-plain{color:#ff6ec7;font:bold 13px/1.6 'Trebuchet MS',sans-serif}
+/* Paper: dark ink on a lined cream page */
+.lyrth-paper .lyr-text,.lyrth-paper.mode-both .lyr-text{background:repeating-linear-gradient(180deg,#f4ecd8 0 27px,#e6d9bb 27px 28px);border-radius:2px;box-shadow:inset 0 0 18px #c9b48a;scrollbar-color:#a8926a #efe4cb}
+.lyrth-paper .lyr-line{font:15px/1.45 Georgia,'Times New Roman',serif;color:#5a4a35;opacity:.75}
+.lyrth-paper .lyr-line.past{color:#a89880;opacity:.7}
+.lyrth-paper .lyr-line.next{color:#3d3122;opacity:.95}
+.lyrth-paper .lyr-line:hover{color:#000;opacity:1}
+.lyrth-paper .lyr-line.on{opacity:1;font-size:17px;font-weight:bold}
+.lyrth-paper .lyr-line.on span,.lyrth-paper .lyr-line.on.words > span,.lyrth-paper .lyr-line.on.words .w,.lyrth-paper .lyr-line.on.words .w.ar{
+  color:#8b1a1a;background:none;filter:none;text-shadow:none}
+.lyrth-paper .lyr-msg,.lyrth-paper .lyr-plain{color:#6b5a42;font:italic 14px/1.6 Georgia,serif}
+/* Ocean: soft aqua lines sinking into the deep, the sung line shining white */
+.lyrth-ocean .lyr-text,.lyrth-ocean.mode-both .lyr-text{background:linear-gradient(180deg,#021526 0%,#03305a 55%,#065a82 100%);border-radius:6px;scrollbar-color:#4aa3cc #03305a}
+.lyrth-ocean .lyr-line{font:15px/1.45 'Segoe UI',Tahoma,sans-serif;color:#7fc8e8;opacity:.6}
+.lyrth-ocean .lyr-line.past{color:#3f7898;opacity:.45}
+.lyrth-ocean .lyr-line.next{color:#b5e6fa;opacity:.9}
+.lyrth-ocean .lyr-line:hover{color:#fff;opacity:1}
+.lyrth-ocean .lyr-line.on{opacity:1;font-size:18px;font-weight:600}
+.lyrth-ocean .lyr-line.on span,.lyrth-ocean .lyr-line.on.words > span,.lyrth-ocean .lyr-line.on.words .w,.lyrth-ocean .lyr-line.on.words .w.ar{
+  color:#fff;background:none;filter:none;text-shadow:0 0 8px #7fdcff,0 0 20px #2aa8e088}
+.lyrth-ocean .lyr-msg,.lyrth-ocean .lyr-plain{color:#9fdcf5;font:14px/1.6 'Segoe UI',sans-serif}
+/* Amber: an old amber monitor, with scan lines */
+.lyrth-amber .lyr-text,.lyrth-amber.mode-both .lyr-text{background:repeating-linear-gradient(0deg,#0000 0 2px,#ffb0000a 2px 3px),radial-gradient(ellipse at center,#1a0f00 0%,#0a0600 75%,#000 100%);border-radius:0;box-shadow:inset 0 0 24px #000;scrollbar-color:#a86a00 #0a0600}
+.lyrth-amber .lyr-line{font:bold 13px/1.5 var(--mono);text-transform:uppercase;color:#a86a00;opacity:1}
+.lyrth-amber .lyr-line.past{color:#5a3800;opacity:1}
+.lyrth-amber .lyr-line.next{color:#d08a00}
+.lyrth-amber .lyr-line:hover{color:#ffc640}
+.lyrth-amber .lyr-line.on{opacity:1;font-size:14px}
+.lyrth-amber .lyr-line.on span,.lyrth-amber .lyr-line.on.words > span,.lyrth-amber .lyr-line.on.words .w,.lyrth-amber .lyr-line.on.words .w.ar{
+  color:#ffb000;background:none;filter:none;text-shadow:0 0 6px #ffb000aa,0 0 14px #ff900055}
+.lyrth-amber .lyr-msg,.lyrth-amber .lyr-plain{color:#c88400;font:bold 12px/1.6 var(--mono);text-transform:uppercase}
+/* Karaoke: big white letters with a blue outline, the sung line in yellow with red */
+.lyrth-karaoke .lyr-text,.lyrth-karaoke.mode-both .lyr-text{background:linear-gradient(180deg,#000814 0%,#001d3d 100%);border-radius:4px;scrollbar-color:#0b3a9e #000814}
+.lyrth-karaoke .lyr-line{font:900 15px/1.5 'Arial Black',Arial,sans-serif;color:#fff;opacity:.85;text-shadow:-1px -1px 0 #0b3a9e,1px -1px 0 #0b3a9e,-1px 1px 0 #0b3a9e,1px 1px 0 #0b3a9e}
+.lyrth-karaoke .lyr-line.past{opacity:.4}
+.lyrth-karaoke .lyr-line.next{opacity:1}
+.lyrth-karaoke .lyr-line:hover{opacity:1;color:#e8f0ff}
+.lyrth-karaoke .lyr-line.on{opacity:1;font-size:19px}
+.lyrth-karaoke .lyr-line.on span,.lyrth-karaoke .lyr-line.on.words > span,.lyrth-karaoke .lyr-line.on.words .w,.lyrth-karaoke .lyr-line.on.words .w.ar{
+  color:#ffd60a;background:none;filter:none;text-shadow:-2px -2px 0 #c1121f,2px -2px 0 #c1121f,-2px 2px 0 #c1121f,2px 2px 0 #c1121f,0 0 10px #ffd60a66}
+.lyrth-karaoke .lyr-msg,.lyrth-karaoke .lyr-plain{color:#ffd60a;font:900 14px/1.6 'Arial Black',Arial,sans-serif}
+/* Clean: plain white on charcoal, everything but the sung line fades back */
+.lyrth-clean .lyr-text,.lyrth-clean.mode-both .lyr-text{background:#121212;border-radius:6px;scrollbar-color:#555 #121212}
+.lyrth-clean .lyr-line{font:600 16px/1.45 'Segoe UI',Tahoma,sans-serif;color:#fff;opacity:.32}
+.lyrth-clean .lyr-line.past{opacity:.18}
+.lyrth-clean .lyr-line.next{opacity:.6}
+.lyrth-clean .lyr-line:hover{opacity:.9}
+.lyrth-clean .lyr-line.on{opacity:1;font-size:19px;font-weight:bold}
+.lyrth-clean .lyr-line.on span,.lyrth-clean .lyr-line.on.words > span,.lyrth-clean .lyr-line.on.words .w,.lyrth-clean .lyr-line.on.words .w.ar{
+  color:#fff;background:none;filter:none;text-shadow:none}
+.lyrth-clean .lyr-msg,.lyrth-clean .lyr-plain{color:#aaa;font:14px/1.6 'Segoe UI',sans-serif}
+/* Fire: embers rising from below, the sung line burning yellow to red */
+.lyrth-fire .lyr-text,.lyrth-fire.mode-both .lyr-text{background:linear-gradient(0deg,#3a0a00 0%,#1a0500 45%,#080200 100%);border-radius:6px;scrollbar-color:#a8401c #1a0500}
+.lyrth-fire .lyr-line{font:bold 15px/1.45 'Segoe UI',Tahoma,sans-serif;color:#c0502a;opacity:.65}
+.lyrth-fire .lyr-line.past{color:#6a2a14;opacity:.5}
+.lyrth-fire .lyr-line.next{color:#e8743a;opacity:.9}
+.lyrth-fire .lyr-line:hover{color:#ffb36b;opacity:1}
+.lyrth-fire .lyr-line.on{opacity:1;font-size:18px}
+.lyrth-fire .lyr-line.on span,.lyrth-fire .lyr-line.on.words > span,.lyrth-fire .lyr-line.on.words .w,.lyrth-fire .lyr-line.on.words .w.ar{
+  color:transparent;-webkit-background-clip:text;background-clip:text;background-image:linear-gradient(0deg,#ff3d00 0%,#ff9500 55%,#ffe27a 100%);filter:drop-shadow(0 0 6px #ff5a0099);text-shadow:none}
+.lyrth-fire .lyr-msg,.lyrth-fire .lyr-plain{color:#ff8a3d;font:bold 14px/1.6 'Segoe UI',sans-serif}
 /* the mini bars are thin: a bigger invisible area around them catches the mouse */
 .mini-vol::after,.mini-seek::after{content:"";position:absolute;left:-2px;right:-2px;top:-5px;bottom:-4px}
 .mini-vol:hover,.mini-seek:hover{filter:brightness(1.25)}
@@ -729,6 +799,44 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .lyrs-k{grid-column:3;grid-row:1/3;font-size:9px;padding:1px 5px;border:1px solid currentColor;color:#9aa0c4;text-transform:uppercase}
 .lyrs-k.synced{color:#3f3}
 
+/* Upload lyrics: song details in a grid, a big box for the lyrics */
+.lyru-meta{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}
+.lyru-meta .lyru-len input{width:70px}
+.lyru-kind{font-style:normal;font-weight:normal;color:#9aa0c4;margin-left:4px}
+.lyru-text{height:220px;resize:vertical;background:#000;color:var(--g);border:1px solid #000;box-shadow:inset 1px 1px 0 #333;
+  font:11px/1.45 var(--mono);padding:6px 8px;white-space:pre;overflow:auto;box-sizing:border-box;width:100%}
+.lyru-text:focus{outline:none;box-shadow:inset 0 0 0 1px #0a0}
+.lyru-tools{display:flex;gap:6px}
+.lyru-msg:empty{display:none}
+.lyru-msg.bad{color:#ff6a6a}
+.lyru-dlg.busy .dlg-body{cursor:progress}
+/* About Soranix: tabs, then one page at a time in a fixed-size box */
+.dlg.wide.about-dlg{width:560px}
+.about-tabs{display:flex;gap:2px;border-bottom:1px solid var(--lo);margin-bottom:-4px}
+.about-tab{flex:1;white-space:nowrap;font:11px var(--font);color:#c8cad8;background:linear-gradient(#4a4c63,#34364a);border:1px solid #000;border-bottom:none;padding:4px 6px;cursor:pointer}
+.about-tab.on{background:linear-gradient(#6a6d88,#4a4c63);color:#fff;font-weight:bold}
+.about-page[hidden]{display:none}
+.about-ver{color:var(--g);font:bold 12px var(--mono);margin-bottom:6px}
+.about-box{height:326px;overflow:auto;background:#000;color:#c8cad8;border:1px solid #000;box-shadow:1px 1px 0 var(--hi);padding:8px 11px;
+  font:12px/1.5 var(--font);user-select:text;scrollbar-color:#a8abbe #1a1b28}
+.about-page[data-page=about] .about-box{height:308px}
+.about-box h4{color:var(--g);font:bold 11px var(--font);margin:10px 0 3px;letter-spacing:.5px}
+.about-box h4:first-child{margin-top:0}
+.about-box p{margin:0 0 2px}
+.about-box ul{margin:2px 0 6px;padding-left:18px}
+.about-box li{margin:2px 0}
+.about-box code{font:11px var(--mono);color:#e6e8ff}
+.about-box mark{background:#e0c040;color:#000}
+.about-keys table{border-collapse:collapse;width:100%}
+.about-keys td{padding:2px 8px 2px 0;vertical-align:top}
+.about-keys td:first-child{white-space:nowrap;color:#e6e8ff;font-family:var(--mono);font-size:11px;width:1%}
+.about-keys tr.kh td{color:var(--g);font:bold 11px var(--font);padding-top:9px;font-family:var(--font)}
+.about-keys tr.kh:first-child td{padding-top:0}
+.about-hbar{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.about-hbar select{font:11px var(--font)}
+.about-hbar input{width:130px}
+.about-date{color:#c8cad8;font:11px var(--font)}
+.about-notes{height:298.4px}
 /* Search lyrics: the Smart lyrics toggle (light on while it's on) */
 .lyrs-gap{flex:1}
 .lyrs-smart{display:inline-flex;align-items:center;gap:6px}

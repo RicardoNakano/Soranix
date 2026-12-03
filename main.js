@@ -48,7 +48,7 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp',
 };
 // only the app's own files are served (never node_modules or anything else in the folder)
-const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'skin.js', 'style.css', 'manifest.json']);
+const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'skin.js', 'versions.js', 'style.css', 'manifest.json']);
 const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel);
 // where updates come from (GitHub releases of this repository, nothing else)
 const REPO = 'mixooo/Soranix';
@@ -1332,6 +1332,52 @@ app.whenReady().then(async () => {
     let to = r.url;
     if (/spotify\.(app\.)?link$/i.test(new URL(to).hostname)) to = ((await r.text()).match(/https:\/\/open\.spotify\.com\/[^"'\s<>\\?]+/) || [])[0] || to;
     return to;
+  });
+  // Search lyrics > Upload lyrics: lyrics go to LRCLIB (lrclib.net), which takes anonymous
+  // uploads after a small proof of work (find a number that makes SHA-256(prefix + number) fall
+  // under the target: about 16 million tries). It's solved on a few worker threads so Soranix
+  // keeps running, then the lyrics are sent once with the answer. Sent from here, not the page,
+  // because LRCLIB's upload isn't open to web pages (CORS).
+  const LRCLIB_UA = 'Soranix (https://github.com/mixooo/Soranix)';
+  const solveLrclib = (prefix, targetHex) => new Promise((resolve, reject) => {
+    const { Worker } = require('worker_threads');
+    const n = Math.max(1, Math.min(8, require('os').cpus().length - 1));
+    const code = `const { parentPort, workerData: w } = require('worker_threads'); const crypto = require('crypto');
+      const target = Buffer.from(w.target, 'hex'), base = crypto.createHash('sha256').update(w.prefix);
+      for (let nonce = w.start; ; nonce += w.step) {
+        const h = base.copy().update(String(nonce)).digest();
+        let ok = true;
+        for (let i = 0; i < h.length; i++) { if (h[i] > target[i]) { ok = false; break; } if (h[i] < target[i]) break; }
+        if (ok) { parentPort.postMessage(nonce); break; }
+      }`;
+    const ws = []; let done = false;
+    const finish = (err, v) => { if (done) return; done = true; clearTimeout(timer); ws.forEach(w => w.terminate()); err ? reject(err) : resolve(v); };
+    const timer = setTimeout(() => finish(new Error("LRCLIB's check took too long")), 180000);
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(code, { eval: true, workerData: { prefix, target: targetHex, start: i, step: n } });
+      w.on('message', v => finish(null, String(v))); w.on('error', e => finish(e)); ws.push(w);
+    }
+  });
+  ipcMain.handle('lrclib-publish', async (_e, d) => {
+    const s = v => String(v ?? '').trim();
+    const body = { trackName: s(d?.trackName), artistName: s(d?.artistName), albumName: s(d?.albumName), duration: Math.round(+d?.duration || 0) };
+    if (!body.trackName || !body.artistName || !body.albumName || !(body.duration > 0)) throw new Error('song, artist, album and length are needed');
+    if (s(d?.plainLyrics)) body.plainLyrics = s(d.plainLyrics);
+    if (s(d?.syncedLyrics)) body.syncedLyrics = s(d.syncedLyrics);
+    // (no lyrics at all would mark the song as instrumental on LRCLIB: not from here)
+    if (!body.plainLyrics && !body.syncedLyrics) throw new Error('there are no lyrics to upload');
+    const cr = await fetch('https://lrclib.net/api/request-challenge', { method: 'POST', headers: { 'user-agent': LRCLIB_UA } });
+    if (!cr.ok) throw new Error('LRCLIB answered ' + cr.status);
+    const ch = await cr.json();
+    if (!/^[\w-]+$/.test(ch?.prefix || '') || !/^[0-9a-f]{64}$/i.test(ch?.target || '')) throw new Error('LRCLIB sent an unexpected check');
+    const nonce = await solveLrclib(ch.prefix, ch.target);
+    const r = await fetch('https://lrclib.net/api/publish', {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'user-agent': LRCLIB_UA, 'content-type': 'application/json', 'x-publish-token': ch.prefix + ':' + nonce },
+    });
+    if (r.ok) return { ok: true };
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j.message || 'LRCLIB answered ' + r.status);
   });
   // the link Soranix was started with (asked for once, when the player is ready)
   ipcMain.handle('start-link', () => { const l = startLink; startLink = ''; return l; });

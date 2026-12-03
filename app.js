@@ -2122,7 +2122,7 @@ function mainMenu(e) {
     '-',
     ['Time: elapsed / remaining', () => { S.remaining = !S.remaining; LS.set('remaining', S.remaining); }],
     ['Log out of Spotify', () => openNode('logout')],
-    ['About Soranix', showAbout],
+    ['About Soranix', () => showAbout()],
   ]);
 }
 
@@ -2213,7 +2213,11 @@ function setupKeys() {
 /* The windows stay invisible until they're in their places and in the right colours. Until then
    Chromium keeps showing the previous picture, so restarting the player (switching between
    Spotify and YouTube Music) doesn't flash windows at their default spots for a moment. */
-function reveal() { document.documentElement.classList.add('ready'); }
+function reveal() {
+  const show = () => document.documentElement.classList.add('ready');
+  // a skin is being put on: wait for it (at most 2.5 s), so its windows don't flash unskinned
+  if (SKIN.ready) Promise.race([SKIN.ready, sleep(2500)]).then(show); else show();
+}
 setTimeout(reveal, 3000);   // whatever happens, never stay invisible
 async function boot() {
   setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupEq(); setupReorder(); setupMini(); setupMyLists();
@@ -2462,10 +2466,11 @@ function setupLyrics() {
   }, { passive: false });
   lyrOffLabel();
   $('#lyr-retry').onclick = () => searchLyrics();
-  $('#lyr-theme').onclick = () => {
-    const list = LYR_THEMES.filter(([k]) => k !== 'skin' || SKIN.on);   // (Skin only while a skin is on)
-    const i = list.findIndex(([k]) => k === LS.get('lyrTheme', 'green'));
-    setLyricsTheme(list[(i + 1) % list.length][0]);
+  // Theme: a list of the themes to pick from (Skin only while a skin is on)
+  $('#lyr-theme').onclick = e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    openMenu({ clientX: r.left, clientY: r.bottom }, LYR_THEMES.filter(([k]) => k !== 'skin' || SKIN.on)
+      .map(([k, n]) => ({ label: n, check: LS.get('lyrTheme', 'green') === k, fn: () => setLyricsTheme(k) })));
   };
   setLyricsTheme(LS.get('lyrTheme', 'green'), true);
 }
@@ -2876,7 +2881,7 @@ function searchLyrics() {
     `<button class="btn yellow" data-go>Search</button></div>` +
     `<div class="lyrs-list" role="listbox"></div>` +
     `<div class="dlg-btns"><button class="btn lyrs-smart${lyrSmartOn() ? ' on' : ''}" data-smart title="Smart lyrics: for every song, Soranix searches the lyrics itself, picks the best match and sets the timing (videos with an intro get shifted; your corrections are kept per song)"><i></i>Smart lyrics</button>` +
-    `<span class="lyrs-gap"></span><button class="btn" data-auto title="Forget your pick for this song and use the lyrics Soranix finds by itself">Automatic lyrics</button><button class="btn" data-c>Close</button></div>` +
+    `<span class="lyrs-gap"></span><button class="btn" data-up title="Upload lyrics for this song to LRCLIB (lrclib.net) for everyone: paste them or open an .lrc file">Upload lyrics</button><button class="btn" data-auto title="Forget your pick for this song and use the lyrics Soranix finds by itself">Automatic lyrics</button><button class="btn" data-c>Close</button></div>` +
     `</div></div>`;
   $('#desktop').appendChild(back);
   const active = floatDlg(back);
@@ -2925,22 +2930,158 @@ function searchLyrics() {
   $('[data-go]', back).onclick = go;
   $('[data-smart]', back).onclick = e => { setLyrSmart(!lyrSmartOn()); e.currentTarget.classList.toggle('on', lyrSmartOn()); };
   auto.onclick = () => { lyrUnpick(key); showMsg('AUTOMATIC LYRICS AGAIN', 1500); close(); };
+  $('[data-up]', back).onclick = () => { close(); uploadLyrics(); };
   $('[data-c]', back).onclick = close;
   $('[data-x]', back).onclick = close;
   back.addEventListener('pointerdown', e => { if (e.target === back) close(); });
   song.focus(); song.select();
   go();
 }
-/* lyrics themes: Green (the original), Player (the player's own LCD display and pixel font),
+/* Upload lyrics (Search lyrics > Upload lyrics): lyrics for the playing song go to LRCLIB, the
+   free lyrics database Soranix reads from, so everyone gets them. Paste them, open an .lrc /
+   .txt file (or drop it on the window), or take the lyrics showing now (with your Sync timing).
+   Synced lines look like [01:23.45] text; anything else is sent as plain lyrics. LRCLIB matches
+   lyrics to a song by its title, artist, album and length, so those come from the playing song.
+   Uploads are public and can't be edited or deleted, so it asks first. */
+function lrcUpParse(text) {
+  text = String(text || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const tags = {}, lines = [], plainRows = [];
+  for (const raw of text.split('\n')) {
+    const tag = raw.match(/^\s*\[([a-z#]+):(.*)\]\s*$/i);
+    if (tag) { tags[tag[1].toLowerCase()] = tag[2].trim(); continue; }
+    const stamps = [...raw.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    const words = raw.replace(/\[\d+:\d+(?:\.\d+)?\]/g, '').replace(/<\d+:\d+(?:\.\d+)?>/g, '').replace(/\s+/g, ' ').trim();
+    if (stamps.length) for (const m of stamps) lines.push({ t: (+m[1] * 60 + +m[2]) * 1000, text: words });
+    plainRows.push(words);
+  }
+  if (!lines.length) return { tags, synced: '', plain: plainRows.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
+  // [offset:+500] moves every line 0.5 s earlier
+  const off = parseInt(tags.offset, 10) || 0;
+  lines.forEach(l => { l.t = Math.max(0, l.t - off); });
+  lines.sort((a, b) => a.t - b.t);
+  return {
+    tags,
+    synced: lines.map(l => (lrcStamp(l.t) + ' ' + l.text).trimEnd()).join('\n'),
+    plain: lines.map(l => l.text).join('\n').replace(/^\n+|\n+$/g, '').replace(/\n{3,}/g, '\n\n'),
+  };
+}
+// 83450 ms -> [01:23.45]
+function lrcStamp(ms) {
+  const cs = Math.round(Math.max(0, ms) / 10);
+  return `[${String(Math.floor(cs / 6000)).padStart(2, '0')}:${((cs % 6000) / 100).toFixed(2).padStart(5, '0')}]`;
+}
+function uploadLyrics() {
+  const t = S.track;
+  if (!t) return showMsg('PLAY A SONG FIRST', 1500);
+  if (!window.desktop?.lrclibPublish) return showMsg('UPLOADING LYRICS NEEDS THE DESKTOP APP', 2500);
+  if ($('.dlg-back .lyru-dlg')) return $('.lyru-dlg textarea').focus();
+  const w = lyrAsSong(t, { name: t.name || '', artist: t.artists?.[0]?.name || '', album: t.album?.name || '', dur: S.dur || 0 });
+  const durS = Math.round((w.dur || S.dur || 0) / 1000);
+  // the lyrics showing now, as LRC, with your timing (Sync / the shift buttons) built in
+  const showing = LYR.key === t.uri && LYR.lines?.length
+    ? LYR.lines.map(l => (lrcStamp(l.t - LYR_BASE - LYR.offset) + ' ' + l.text).trimEnd()).join('\n')
+    : LYR.key === t.uri && LYR.plain ? String(LYR.plain) : '';
+  closeMenus();
+  const back = document.createElement('div');
+  back.className = 'dlg-back';
+  const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
+  Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
+  back.innerHTML =
+    `<div class="win dlg wide active lyru-dlg" role="dialog" aria-label="Upload lyrics">` +
+    `<div class="title"><span class="ridge"></span><span class="tname">UPLOAD LYRICS</span><span class="ridge"></span><span class="tbtn" data-x title="Close">&times;</span></div>` +
+    `<div class="dlg-body">` +
+    `<div class="dlg-note">For LRCLIB (lrclib.net), the free lyrics database Soranix uses. Uploads are public for everyone and can't be edited or deleted afterwards.</div>` +
+    `<div class="lyru-meta"><label class="dlg-f"><span>Song</span><input data-k="trackName" value="${esc(w.name)}" spellcheck="false"></label>` +
+    `<label class="dlg-f"><span>Artist</span><input data-k="artistName" value="${esc(w.artist)}" spellcheck="false"></label>` +
+    `<label class="dlg-f"><span>Album</span><input data-k="albumName" value="${esc(w.album || '')}" spellcheck="false"></label>` +
+    `<label class="dlg-f lyru-len"><span>Length</span><input data-len value="${durS ? fmt(durS * 1000) : ''}" title="The song's length (minutes:seconds). LRCLIB matches lyrics to songs by it, so it must be right within 2 seconds." spellcheck="false"></label></div>` +
+    `<label class="dlg-f"><span>Lyrics <i class="lyru-kind"></i></span><textarea class="lyru-text" spellcheck="false" placeholder="Paste the lyrics here, or open an .lrc file.&#10;&#10;Synced lyrics: one line each, like&#10;[00:12.30] First line&#10;[00:15.80] Second line&#10;&#10;Without times they are uploaded as plain lyrics."></textarea></label>` +
+    `<div class="lyru-tools"><button class="btn" data-file>Open .lrc file...</button>` +
+    `<button class="btn" data-now ${showing ? '' : 'disabled'} title="${showing ? 'The lyrics showing for this song now, with your timing (Sync and the shift buttons) built in' : 'No lyrics are showing for this song'}">Use the lyrics showing now</button>` +
+    `<input type="file" data-pick accept=".lrc,.txt,text/plain" hidden></div>` +
+    `<div class="dlg-note lyru-msg"></div>` +
+    `<div class="dlg-btns"><button class="btn yellow" data-go>Upload</button><button class="btn" data-c>Cancel</button></div>` +
+    `</div></div>`;
+  $('#desktop').appendChild(back);
+  const active = floatDlg(back);
+  const ta = $('.lyru-text', back), kind = $('.lyru-kind', back), msg = $('.lyru-msg', back), goBtn = $('[data-go]', back), len = $('[data-len]', back);
+  const field = k => $(`[data-k="${k}"]`, back);
+  let busy = false;
+  const close = () => { if (busy) return; back.remove(); removeEventListener('keydown', keys, true); };
+  const keys = e => { if (!active()) return; e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  addEventListener('keydown', keys, true);
+  const lenSec = () => { const m = len.value.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$|^(\d+)$/); return !m ? 0 : m[4] ? +m[4] : (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3]; };
+  const refresh = () => {
+    const p = lrcUpParse(ta.value);
+    kind.textContent = p.synced ? '(synced: ' + p.synced.split('\n').length + ' timed lines)' : p.plain ? '(plain, no times)' : '';
+    // an .lrc [length:] far from the song's own length: probably another version of the song
+    const L = (p.tags.length || '').match(/(\d+):(\d+)/), fileLen = L ? +L[1] * 60 + +L[2] : 0;
+    msg.textContent = fileLen && lenSec() && Math.abs(fileLen - lenSec()) > 3
+      ? `Note: the file says the song is ${fmt(fileLen * 1000)} long, the playing song is ${fmt(lenSec() * 1000)}. Make sure the timing fits this version.` : '';
+    msg.classList.remove('bad');
+  };
+  ta.oninput = refresh;
+  const useText = (text, from) => {
+    ta.value = String(text || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+    // an .lrc file's own title / artist / album fill only the boxes that are empty
+    const tg = lrcUpParse(ta.value).tags;
+    for (const [k, tk] of [['trackName', 'ti'], ['artistName', 'ar'], ['albumName', 'al']]) if (tg[tk] && !field(k).value.trim()) field(k).value = tg[tk];
+    refresh();
+    if (from) showMsg('LYRICS FROM ' + from.toUpperCase(), 1500);
+  };
+  const readFile = async f => {
+    if (f.size > 512 * 1024) { msg.textContent = 'That file is too big for lyrics.'; msg.classList.add('bad'); return; }
+    useText(await f.text(), f.name);
+  };
+  $('[data-file]', back).onclick = () => $('[data-pick]', back).click();
+  $('[data-pick]', back).onchange = e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) readFile(f); };
+  // or drop an .lrc file on the window
+  back.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); } });
+  back.addEventListener('drop', e => {
+    const f = [...(e.dataTransfer?.files || [])].find(f => /\.(lrc|txt)$/i.test(f.name)); if (!f) return;
+    e.preventDefault(); e.stopPropagation(); readFile(f);
+  });
+  $('[data-now]', back).onclick = () => useText(showing, 'the lyrics window');
+  len.oninput = refresh;
+  goBtn.onclick = async () => {
+    const meta = { trackName: field('trackName').value.trim(), artistName: field('artistName').value.trim(), albumName: field('albumName').value.trim(), duration: lenSec() };
+    const bad = el => { el.classList.add('need'); el.focus(); };
+    for (const el of [field('trackName'), field('artistName'), field('albumName'), len]) el.classList.remove('need');
+    for (const k of ['trackName', 'artistName', 'albumName']) if (!meta[k]) return bad(field(k));
+    if (!meta.duration) return bad(len);
+    const p = lrcUpParse(ta.value);
+    if (!p.synced && !p.plain) { msg.textContent = 'Paste lyrics or open an .lrc file first.'; msg.classList.add('bad'); return ta.focus(); }
+    if (!await winConfirm(`Upload ${p.synced ? 'synced' : 'plain'} lyrics for "${meta.trackName}" by ${meta.artistName} (${meta.albumName}, ${fmt(meta.duration * 1000)}) to LRCLIB?\n\nThey become public for everyone and can't be edited or deleted afterwards.`, { title: 'UPLOAD LYRICS', ok: 'Upload' })) return;
+    busy = true; goBtn.disabled = true; back.classList.add('busy');
+    msg.classList.remove('bad');
+    msg.textContent = "Uploading... (LRCLIB's anti-spam check first: about 10 seconds)";
+    try {
+      await window.desktop.lrclibPublish({ ...meta, plainLyrics: p.plain, syncedLyrics: p.synced });
+      busy = false;
+      showMsg('LYRICS UPLOADED TO LRCLIB - THANK YOU', 3000);
+      close();
+    } catch (e) {
+      busy = false; goBtn.disabled = false; back.classList.remove('busy');
+      msg.textContent = 'Could not upload: ' + String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      msg.classList.add('bad');
+    }
+  };
+  $('[data-c]', back).onclick = close;
+  $('[data-x]', back).onclick = close;
+  if (showing) useText(showing); else refresh();
+  ta.focus();
+}
+/* lyrics themes: Default (the original green; saved as 'green'), Player (the player's own LCD display and pixel font),
    Sunset, and Skin (the classic skin's playlist colours; offered while a skin is on, and Green
    stands in for it without one). Switching re-draws the saved lyrics, so it costs no requests. */
-const LYR_THEMES = [['green', 'Green'], ['player', 'Player'], ['sunset', 'Sunset'], ['skin', 'Skin']];
+const LYR_THEMES = [['green', 'Default'], ['player', 'Player'], ['sunset', 'Sunset'], ['neon', 'Neon'], ['paper', 'Paper'], ['ocean', 'Ocean'],
+  ['amber', 'Amber'], ['karaoke', 'Karaoke'], ['clean', 'Clean'], ['fire', 'Fire'], ['skin', 'Skin']];
 function setLyricsTheme(k, quiet = false) {
   if (!LYR_THEMES.some(([x]) => x === k)) k = 'green';
   LS.set('lyrTheme', k);
   const b = $('.lyr-body'), shown = k === 'skin' && !SKIN.on ? 'green' : k;
   for (const [x] of LYR_THEMES) b.classList.toggle('lyrth-' + x, x === shown);
-  $('#lyr-theme').title = 'Lyrics theme: ' + LYR_THEMES.find(([x]) => x === k)[1] + ' (click for the next one)';
+  $('#lyr-theme').title = 'Lyrics theme: ' + LYR_THEMES.find(([x]) => x === k)[1] + ' (click to pick another)';
   if (!quiet) {
     showMsg('LYRICS THEME: ' + LYR_THEMES.find(([x]) => x === k)[1].toUpperCase(), 1500);
     if (LYR.lines) { LYR.key = null; lyricsForCurrent(); }
@@ -3710,55 +3851,176 @@ function dockedGroup(start) {
 }
 
 /* ------------------------------------------------------------------ About box */
-async function showAbout() {
-  // the real version (the one in package.json, same as the updater and the GitHub release)
+/* About Soranix: tabs like the classic About box. Soranix (what it is, tips), Credits, Keyboard
+   shortcuts, and Version history (every release's notes, from versions.js; pick a version, or
+   search all of them). */
+const ABOUT_TEXT = [
+  'A classic-style desktop music player for Spotify, YouTube Music and SoundCloud.',
+  '',
+  'UNOFFICIAL SOFTWARE',
+  'Soranix is an unofficial, fan-made project for personal use. It is not made, endorsed or supported by Spotify, YouTube or SoundCloud. "Spotify" is a trademark of Spotify AB.',
+  '',
+  'WHAT YOU NEED',
+  '- Spotify: a Spotify Premium account (needed for playback through Spotify\'s Web Playback SDK), and your own Spotify developer app (Client ID), since Spotify only allows a handful of users per app in development mode',
+  '- YouTube Music and SoundCloud: just sign in (both are still tests)',
+  '',
+  'TIPS',
+  '- Drag a window next to another to dock it; dragging the main player\'s title bar moves everything docked to it',
+  '- The logo button (bottom right) switches between Spotify, YouTube Music and SoundCloud',
+  '- Right-click songs and playlists for more options',
+  '- Click the time display to switch elapsed / remaining; click the visualizer to change its style',
+  '- Library, Now Playing, Artist and Playlist windows can be resized; columns too',
+  '- Main menu > Skins: classic Winamp skins (.wsz)',
+  '- Menu > Settings resets window positions, sizes and column widths',
+  '',
+  'GOOD TO KNOW',
+  '- Balance really pans Soranix\'s sound (left / right) through Windows',
+  '- Up Next (the UP button in the library) shows what plays next: double-click a song to jump to it',
+  '- Spotify limits how many requests an app may make, so Soranix keeps copies of your playlists and lists on this PC and asks Spotify as rarely as it can. If Spotify asks to wait, saved copies keep working',
+  '- Updates: Soranix checks for new versions and asks before installing (Settings > Check for updates)',
+  '- Windows media controls, media keys and the taskbar preview buttons control Soranix too',
+  '- Your login and settings are stored only on this PC. Troubleshooting log: %APPDATA%\\Soranix\\soranix.log',
+].join('\n');
+const ABOUT_CREDITS = [
+  'MUSIC',
+  'Spotify: Spotify Web API and Web Playback SDK',
+  'YouTube Music and SoundCloud: played through their own web players',
+  '',
+  'LYRICS',
+  'LRCLIB (lrclib.net), and NetEase for Smart lyrics',
+  '',
+  'MORE',
+  'Artist info: MusicBrainz and Wikipedia',
+  'Similar music: Deezer (related artists)',
+  'Visualizer: Butterchurn (MilkDrop presets)',
+  'Skins: the classic Winamp 2 skin format (.wsz); many at the Winamp Skin Museum (skins.webamp.org)',
+  'Desktop app: Electron (castLabs build with Widevine)',
+  '',
+  'CONTRIBUTORS',
+  'nowimhere3: MilkDrop fullscreen across two screens',
+  '',
+  'github.com/mixooo/Soranix',
+].join('\n');
+// [keys, what they do]; a string alone is a heading
+const ABOUT_KEYS = [
+  'Playing',
+  ['Space', 'Play / pause'],
+  ['Z  X  C  V  B', 'Previous, play, pause, stop, next (the classic keys)'],
+  ['Ctrl+Right / Ctrl+Left', 'Next / previous song'],
+  ['Right / Left', 'Seek 5 seconds forward / back'],
+  ['Up / Down', 'Volume up / down (or the mouse wheel over the player)'],
+  ['Ctrl+Up / Ctrl+Down', 'Volume up / down'],
+  ['Ctrl+Shift+Down', 'Mute'],
+  ['S or Ctrl+S', 'Shuffle'],
+  ['R or Ctrl+R', 'Repeat'],
+  ['L', 'Eject: open your library'],
+  ['Ctrl+V', 'Play a copied Spotify, YouTube Music or SoundCloud link'],
+  'Windows and search',
+  ['Ctrl+K or Ctrl+L', 'Search the music service'],
+  ['Ctrl+F', 'Search inside the open playlist or list'],
+  ['Alt+Left / Alt+Right', 'Library: back / forward'],
+  ['Ctrl+N', 'New playlist'],
+  ['Ctrl+P', 'Settings'],
+  ['Ctrl+M', 'Mini mode (and back to the full player)'],
+  ['Alt+G', 'Equalizer window'],
+  ['Esc', 'Close a menu or pop-up; leave MilkDrop fullscreen'],
+  ['Double-click a title bar', 'Roll the window up into its title bar (shade) and back'],
+  'Playlist window',
+  ['Enter', 'Play the selected song'],
+  ['Del', 'Remove the selected songs'],
+  ['Ctrl+A', 'Select all'],
+  'MilkDrop',
+  ['Double-click the picture', 'Fullscreen / back'],
+  'Global hotkeys (Settings > Global hotkeys, also work in games)',
+  ['Ctrl+Alt+Space', 'Play / pause (or Ctrl+Alt+P / Ctrl+Alt+Home if Space is taken)'],
+  ['Ctrl+Alt+Right / Ctrl+Alt+Left', 'Next / previous song'],
+  ['Ctrl+Alt+Up / Ctrl+Alt+Down', 'Volume up / down'],
+  'While you type in a box, keys go to the box (Ctrl+K / L / F just jump to search)',
+];
+// release notes (a little Markdown) as HTML; `mark` highlights a search word
+function aboutNotes(md, mark) {
+  const hi = s => !mark ? s : s.replace(new RegExp('(' + mark.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'), '<mark>$1</mark>');
+  const inline = s => hi(esc(s)).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  let html = '', list = false, fence = false;
+  for (const raw of String(md || '').split('\n')) {
+    const l = raw.trimEnd();
+    if (/^\s*```/.test(l)) { fence = !fence; continue; }
+    if (fence || /^\s*>\s*\[!/.test(l) || /^\s*\|/.test(l)) continue;
+    const li = l.match(/^\s*[-*]\s+(.*)/);
+    if (li) { if (!list) { html += '<ul>'; list = true; } html += `<li>${inline(li[1])}</li>`; continue; }
+    if (list) { html += '</ul>'; list = false; }
+    const h = l.match(/^#{1,4}\s+(.*)/), b = l.match(/^\*\*(.+)\*\*$/);
+    if (h || b) html += `<h4>${inline((h || b)[1])}</h4>`;
+    else if (l.trim()) html += `<p>${inline(l.replace(/^\s*>\s?/, ''))}</p>`;
+  }
+  return html + (list ? '</ul>' : '');
+}
+async function showAbout(tab = 'about') {
   const ver = APP_VERSION || (await window.desktop?.appVersion?.().catch(() => '')) || '';
-  winAlert([
-    `SORANIX ${ver}`.trim(),
-    'A classic-style desktop music player for your Spotify account.',
-    '',
-    'UNOFFICIAL SOFTWARE',
-    'Soranix is an unofficial, fan-made project for personal use. It is not made, endorsed or supported by Spotify. "Spotify" is a trademark of Spotify AB.',
-    '',
-    'WHAT YOU NEED',
-    '- A Spotify Premium account (needed for playback through Spotify\'s Web Playback SDK)',
-    '- Your own Spotify developer app (Client ID), since Spotify only allows a handful of users per app in development mode',
-    '',
-    'KEYBOARD',
-    'Space: play / pause      Ctrl+Right / Ctrl+Left: next / previous',
-    'Ctrl+S shuffle   Ctrl+R repeat   Ctrl+Up / Ctrl+Down volume   Ctrl+Shift+Down mute',
-    'Ctrl+K or Ctrl+L: search Spotify   Ctrl+F: search inside the open playlist / Liked Songs',
-    'Ctrl+N new playlist   Alt+Left / Alt+Right back / forward   Ctrl+P settings',
-    'Classic keys: Z prev  X play  C pause  V stop  B next  S shuffle  R repeat  L library',
-    'Left / Right: seek 5 s      Up / Down: volume',
-    'Playlist window: Enter plays, Del removes, Ctrl+A selects all',
-    'While you type in a box, keys go to the box (Ctrl+K / L / F just jump to search)',
-    '',
-    'TIPS',
-    '- Drag a window next to another to dock it; dragging the main player\'s title bar moves everything docked to it',
-    '- The logo button (bottom right) shows / hides the Spotify library',
-    '- Right-click songs and playlists for more options',
-    '- Click the time display to switch elapsed / remaining; click the visualizer to change its style',
-    '- Library, Now Playing, Artist and Playlist windows can be resized; columns too',
-    '- Menu > Settings resets window positions, sizes and column widths',
-    '',
-    'GOOD TO KNOW',
-    '- Balance really pans Soranix\'s sound (left / right) through Windows',
-    '- Up Next (the UP button) shows what plays next: double-click a song to jump to it',
-    '- Spotify limits how many requests an app may make, so Soranix keeps copies of your playlists and lists on this PC and asks Spotify as rarely as it can. If Spotify asks to wait, saved copies keep working',
-    '- Updates: Soranix checks for new versions and asks before installing (Settings > Check for updates)',
-    '- Windows media controls, media keys and the taskbar preview buttons control Soranix too',
-    '- Your login and settings are stored only on this PC. Troubleshooting log: %APPDATA%\\Soranix\\soranix.log',
-    '',
-    'CREDITS',
-    'Music and playback: Spotify Web API and Web Playback SDK',
-    'Lyrics: LRCLIB (lrclib.net)',
-    'Artist info: MusicBrainz and Wikipedia',
-    'Similar music: Deezer (related artists)',
-    'Visualizer: Butterchurn (MilkDrop presets)',
-    'Desktop app: Electron (castLabs build with Widevine)',
-    'github.com/mixooo/Soranix',
-  ].join('\n'), { title: 'ABOUT SORANIX', ok: 'Close', wide: true });
+  $('.dlg-back .about-dlg')?.closest('.dlg-back')?.remove();
+  closeMenus();
+  const back = document.createElement('div');
+  back.className = 'dlg-back';
+  const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
+  Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
+  const vers = typeof VERSIONS !== 'undefined' ? VERSIONS : [];
+  const day = s => new Date(s + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const textBox = t => t.split('\n').map(l => /^[A-Z][A-Z ]+$/.test(l) ? `<h4>${esc(l)}</h4>` : l ? `<p>${esc(l)}</p>` : '').join('');
+  back.innerHTML =
+    `<div class="win dlg wide active about-dlg" role="dialog" aria-label="About Soranix">` +
+    `<div class="title"><span class="ridge"></span><span class="tname">ABOUT SORANIX</span><span class="ridge"></span><span class="tbtn" data-x title="Close">&times;</span></div>` +
+    `<div class="dlg-body">` +
+    `<div class="about-tabs" role="tablist">${[['about', 'Soranix'], ['credits', 'Credits'], ['keys', 'Keyboard shortcuts'], ['history', 'Version history']]
+      .map(([k, n]) => `<button class="about-tab" role="tab" data-tab="${k}">${n}</button>`).join('')}</div>` +
+    `<div class="about-page" data-page="about"><div class="about-ver">SORANIX ${esc(ver)}</div><div class="about-box">${textBox(ABOUT_TEXT)}</div></div>` +
+    `<div class="about-page" data-page="credits"><div class="about-box">${textBox(ABOUT_CREDITS)}</div></div>` +
+    `<div class="about-page" data-page="keys"><div class="about-box about-keys"><table>${ABOUT_KEYS.map(k => typeof k === 'string'
+      ? `<tr class="kh"><td colspan="2">${esc(k)}</td></tr>` : `<tr><td>${esc(k[0])}</td><td>${esc(k[1])}</td></tr>`).join('')}</table></div></div>` +
+    `<div class="about-page" data-page="history">` +
+    `<div class="about-hbar"><select data-v>${vers.map((x, i) => `<option value="${i}">Soranix ${esc(x.v)}${x.v === ver ? ' (this one)' : ''}</option>`).join('')}</select>` +
+    `<span class="about-date"></span><span class="lyrs-gap"></span><input data-find placeholder="Search..." spellcheck="false"><button class="btn" data-findgo>Search</button></div>` +
+    `<div class="about-box about-notes"></div></div>` +
+    `<div class="dlg-btns"><button class="btn" data-gh title="All releases on GitHub">Releases on GitHub</button><span class="lyrs-gap"></span><button class="btn" data-c>Close</button></div>` +
+    `</div></div>`;
+  $('#desktop').appendChild(back);
+  const active = floatDlg(back);
+  const close = () => { back.remove(); removeEventListener('keydown', keys, true); };
+  const keys = e => { if (!active()) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  addEventListener('keydown', keys, true);
+  const show = k => {
+    for (const b of $$('.about-tab', back)) b.classList.toggle('on', b.dataset.tab === k);
+    for (const p of $$('.about-page', back)) p.hidden = p.dataset.page !== k;
+  };
+  for (const b of $$('.about-tab', back)) b.onclick = () => show(b.dataset.tab);
+  // version history: the version picked, its date and notes (a search word highlighted)
+  const sel = $('[data-v]', back), notes = $('.about-notes', back), find = $('[data-find]', back);
+  let term = '';
+  const pick = i => {
+    const x = vers[i]; if (!x) { notes.innerHTML = '<p>No version history in this copy.</p>'; return; }
+    sel.value = String(i);
+    $('.about-date', back).textContent = 'Released: ' + day(x.date);
+    notes.innerHTML = aboutNotes(x.notes, term); notes.scrollTop = 0;
+    notes.querySelector('mark')?.scrollIntoView({ block: 'center' });
+  };
+  sel.onchange = () => pick(+sel.value);
+  // Search: the next version (after the one showing, going back in time) that mentions the words
+  const search = () => {
+    term = find.value.trim();
+    if (!term) return pick(+sel.value);
+    const n = vers.length, from = +sel.value, low = term.toLowerCase();
+    for (let s = 1; s <= n; s++) {
+      const i = (from + s) % n;
+      if ((vers[i].notes + ' ' + vers[i].v).toLowerCase().includes(low)) return pick(i);
+    }
+    showMsg('NOT IN THE VERSION HISTORY: ' + term.toUpperCase(), 2000);
+  };
+  $('[data-findgo]', back).onclick = search;
+  find.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); search(); } };
+  $('[data-gh]', back).onclick = () => window.open('https://github.com/mixooo/Soranix/releases', '_blank');
+  $('[data-c]', back).onclick = close;
+  $('[data-x]', back).onclick = close;
+  pick(Math.max(0, vers.findIndex(x => x.v === ver)));
+  show(tab);
 }
 
 /* ------------------------------------------------------------------ real sound for the visualizers
@@ -3938,6 +4200,7 @@ const VL = { on: LS.get('mdLyrics', false), key: null, lines: null, cur: -2, siz
 function setVisLyrics(on) {
   VL.on = on; LS.set('mdLyrics', on); VL.cur = -2;
   $('#md-lyr').classList.toggle('on', false);
+  $('#md-lyrics')?.classList.toggle('on', on);
   showMsg(on ? 'LYRICS ON THE VISUALIZER: ON' : 'LYRICS ON THE VISUALIZER: OFF', 2000);
 }
 async function visLyricsLoad(t) {
@@ -4084,6 +4347,7 @@ function mdPresetItems() {
   return [
     { label: 'MilkDrop: random preset', disabled: !MD.vis, fn: () => mdPreset(Math.floor(Math.random() * MD.names.length)) },
     { label: 'MilkDrop: change preset every 20 s', check: MD.auto, fn: () => $('#md-auto').click() },
+    { label: 'MilkDrop: show lyrics', check: VL.on, fn: () => setVisLyrics(!VL.on) },
   ];
 }
 function setupMilkdrop() {
@@ -4093,6 +4357,8 @@ function setupMilkdrop() {
   $('#md-next').onclick = () => mdPreset(MD.idx + 1);
   $('#md-rand').onclick = () => mdPreset(Math.floor(Math.random() * MD.names.length));
   $('#md-auto').classList.toggle('on', MD.auto);
+  $('#md-lyrics').classList.toggle('on', VL.on);
+  $('#md-lyrics').onclick = () => setVisLyrics(!VL.on);
   $('#md-auto').onclick = () => { MD.auto = !MD.auto; LS.set('mdAuto', MD.auto); $('#md-auto').classList.toggle('on', MD.auto); MD.autoAt = performance.now(); };
   $('#md-full').onclick = () => mdFullscreen('single');
   $('#md-dual').onclick = () => mdFullscreen('dual');

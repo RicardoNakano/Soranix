@@ -6,7 +6,7 @@
    as Winamp's own extra windows did; a skin without those keeps Soranix's frame, in its colours.
    Skins live in the Skins folder (main menu > Skins > Open the skins folder), or drop a .wsz on Soranix.
    Loaded before app.js; started from boot (skinStart). */
-const SKIN = { on: false, name: '', img: {}, url: {}, cut: {}, colors: {}, vis: [] };
+const SKIN = { on: false, name: '', img: {}, url: {}, cut: {}, colors: {}, vis: [], ready: null };
 
 /* ---- reading a .wsz: ZIP (stored or deflated), names without folders, any case */
 async function unzipSkin(buf) {
@@ -137,7 +137,7 @@ function skinOff(keepName) {
   $('#skin-css')?.remove();
   document.body.classList.remove('skinned', 'sk-gen', 'sk-pl', 'sk-eq');
   Object.assign(SKIN, { on: false, name: '', img: {}, url: {}, cut: {}, colors: {}, vis: [] });
-  if (typeof setLyricsTheme === 'function' && LS.get('lyrTheme', 'green') === 'skin') setLyricsTheme('skin', true);   // (shows Green)
+  if (typeof setLyricsTheme === 'function' && LS.get('lyrTheme', 'green') === 'skin') setLyricsTheme('skin', true);   // (shows Default)
   if (!keepName) { LS.set('skin', ''); skinRefresh(); }
 }
 // redraw what JavaScript draws (sliders, time, EQ curve)
@@ -230,7 +230,9 @@ function skinStart() {
     const f = [...(e.dataTransfer?.files || [])].find(f => /\.(wsz|zip)$/i.test(f.name)); if (!f) return;
     e.preventDefault(); e.stopPropagation(); skinAdd(f);
   }, true);
-  const n = LS.get('skin', ''); if (n) skinApply(n).catch(e => { console.warn('skin:', e); window.__skinErr = String(e?.stack || e); skinOff(); });
+  // (the windows stay hidden until it's on: no flash of Soranix's own look on start or when
+  // switching service, which restarts the page)
+  const n = LS.get('skin', ''); if (n) SKIN.ready = skinApply(n).catch(e => { console.warn('skin:', e); window.__skinErr = String(e?.stack || e); skinOff(); });
 }
 
 /* ---- the skin's look. Positions are Winamp 2's (the body starts under the 14 px title bar). */
@@ -432,6 +434,7 @@ body.skinned .dlg-msg,body.skinned .lyrs-list{background:var(--sk-c-itemBg);colo
 body.skinned .win.dlg .btn:not(.yellow){background:var(--sk-c-headBg);color:var(--sk-c-btnText);border-color:var(--sk-c-divider);box-shadow:none}
 body.skinned .win.dlg .btn:not(.yellow):active{filter:brightness(1.3)}
 body.skinned .win.dlg .btn.yellow{background:var(--sk-c-selBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider);box-shadow:none}
+body.skinned .win.dlg .lyru-text{background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider);box-shadow:none}
 body.skinned .win.dlg input:not([type]){background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider);box-shadow:none}
 body.skinned .win.dlg input:not([type]):focus{box-shadow:inset 0 0 0 1px var(--sk-c-selBg)}
 body.skinned .lyrs-row{color:var(--sk-c-itemFg);border-bottom-color:color-mix(in srgb,var(--sk-c-divider) 50%,transparent)}
@@ -442,6 +445,13 @@ body.skinned .lyrs-k.synced{color:var(--sk-c-itemFg)}
 body.skinned .lyrs-list::-webkit-scrollbar-thumb,body.skinned .dlg-msg::-webkit-scrollbar-thumb{background:var(--sk-c-scrollFg)}
 body.skinned .lyrs-list::-webkit-scrollbar-track,body.skinned .dlg-msg::-webkit-scrollbar-track{background:var(--sk-c-scrollBg)}
 body.skinned .lyrs-list,body.skinned .dlg-msg{scrollbar-color:var(--sk-c-scrollFg) var(--sk-c-scrollBg)}
+/* About Soranix: tabs and boxes in the skin's colours */
+body.skinned .about-tab{background:var(--sk-c-headBg);color:var(--sk-c-btnText);border-color:var(--sk-c-divider)}
+body.skinned .about-tab.on{background:var(--sk-c-selBg);color:var(--sk-c-itemFg)}
+body.skinned .about-box{background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider);box-shadow:none;scrollbar-color:var(--sk-c-scrollFg) var(--sk-c-scrollBg)}
+body.skinned .about-box h4,body.skinned .about-ver,body.skinned .about-keys tr.kh td{color:var(--sk-c-winText)}
+body.skinned .about-keys td:first-child,body.skinned .about-box code{color:var(--sk-c-itemFg)}
+body.skinned .about-date{color:var(--sk-c-winText)}
 /* lyrics, Skin theme: the skin's playlist colours (pledit.txt): its background, its normal text,
    the playing line in its "current" colour */
 body.skinned .lyrth-skin .lyr-text{background:var(--sk-c-plBg);border-color:#000;scrollbar-color:var(--sk-c-plNormal) var(--sk-c-plBg)}

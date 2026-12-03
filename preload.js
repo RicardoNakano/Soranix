@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('desktop', {
   // Links: follow a short link, the link Soranix was started with, watch the clipboard for copied
   // music links (and their notification), send spotify: links to Soranix (on / off)
   resolveLink: url => ipcRenderer.invoke('resolve-link', url),
+  lrclibPublish: d => ipcRenderer.invoke('lrclib-publish', d),   // Search lyrics > Upload lyrics
   startLink: () => ipcRenderer.invoke('start-link'),
   linkWatch: on => ipcRenderer.invoke('link-watch', !!on),
   linkNotify: (title, body, text) => ipcRenderer.invoke('link-notify', title, body, text),
