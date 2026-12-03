@@ -10,13 +10,15 @@ const setOver = v => { if (v !== over) { over = v; ipcRenderer.send('ui-hover', 
 contextBridge.exposeInMainWorld('desktop', {
   minimize: () => ipcRenderer.send('app-cmd', 'minimize'),
   quit: () => ipcRenderer.send('app-cmd', 'quit'),
-  // monitors' usable areas in page coordinates; the callback runs again when monitors change
+  // Monitors' work areas and full bounds in page coordinates.
   getDisplays: () => ipcRenderer.invoke('get-displays'),
   onDisplays: cb => ipcRenderer.on('displays', (_e, d) => cb(d)),
+  canSpanDisplays: process.platform !== 'darwin',
+  onFullscreenExit: cb => ipcRenderer.on('fullscreen-exit', () => cb()),
   // where the player (main + EQ + playlist) is, in page coordinates
   playerRect: r => ipcRenderer.send('player-rect', r),
   // the areas the layer should actually cover: Soranix windows, menus, dialogs
-  layerShape: rects => ipcRenderer.send('layer-shape', rects),
+  layerShape: (rects, fullscreen) => ipcRenderer.send('layer-shape', rects, fullscreen),
   // Spotify login in a small pop-up window
   openLogin: url => ipcRenderer.send('open-login', url),
   // left/right balance of Soranix's sound (-100 left ... 100 right)
