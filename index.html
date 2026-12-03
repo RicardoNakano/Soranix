@@ -104,6 +104,26 @@
     </div>
   </div>
 
+  <!-- ============ VISUALIZER (a big analyser, several looks) ============ -->
+  <div class="win classic hidden" id="w-vz" data-win="vz">
+    <div class="zoom">
+      <div class="title">
+        <span class="ridge"></span><span class="tname" data-px="VISUALIZER">VISUALIZER</span><span class="ridge"></span>
+        <span class="tbtn" data-act="shade" title="Shade">&#9633;</span>
+        <span class="tbtn" data-act="close" title="Close">&times;</span>
+      </div>
+      <div class="body upn-body">
+        <canvas id="vz-cv" title="Click: next look. Right-click: pick a look"></canvas>
+        <div class="upn-foot">
+          <span class="pb" id="vz-prev" title="Previous look" data-px>PREV</span>
+          <span class="pb" id="vz-next" title="Next look" data-px>NEXT</span>
+          <span class="pb" id="vz-rand" title="A look at random" data-px>RANDOM</span>
+          <span class="upn-count" id="vz-name"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ============ QUEUE (songs you added with "Add to queue") ============ -->
   <div class="win classic hidden" id="w-qu" data-win="qu">
     <div class="zoom">

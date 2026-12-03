@@ -245,6 +245,12 @@ input:not([type]):focus{box-shadow:inset 0 0 0 1px #0a0}
 .menu .mi.dis{color:#808080;text-shadow:1px 1px 0 #fff}
 .menu .mi.dis.hot{background:#0a246a;color:#808080;text-shadow:none}
 .menu hr{border:0;border-top:1px solid #808080;border-bottom:1px solid #fff;margin:3px 1px}
+/* a menu taller than the screen scrolls (see menuScroller) */
+.menu.scrolls{overflow:hidden}
+.menu .ms{position:sticky;z-index:1;height:14px;line-height:14px;text-align:center;font-size:8px;background:#d4d0c8;cursor:default}
+.menu .ms.up{top:-2px;border-bottom:1px solid #808080}
+.menu .ms.dn{bottom:-2px;border-top:1px solid #808080}
+.menu .ms.off{color:#a0a0a0}
 
 /* ---------------- lyrics window + yellow button ---------------- */
 .btn.yellow{background:linear-gradient(#fff08a,#e0b400);color:#2a2000;font-weight:bold}
@@ -558,6 +564,9 @@ html.desktop .win{filter:drop-shadow(0 3px 6px #0007)}
 /* Queue window: list has its own height so the window can be resized with the corner grip */
 #w-qu .upn-body{height:auto}
 #qu-list{flex:none;height:79px}
+/* Visualizer window: the picture has its own height, so the corner grip resizes it */
+#w-vz .upn-body{height:auto}
+#vz-cv{display:block;flex:none;width:100%;height:116px;background:#000;border:1px solid #000;box-shadow:1px 1px 0 var(--hi);cursor:pointer}
 
 /* rolled-up windows: only the title bar, whatever size the window was given */
 .win.shaded .body,.win.shaded .rz,.win.shaded .plgrip{display:none!important}
@@ -839,6 +848,14 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .about-notes{height:298.4px}
 /* Search lyrics: the Smart lyrics toggle (light on while it's on) */
 .lyrs-gap{flex:1}
+/* Get MilkDrop presets */
+.dlg.wide.mdg-dlg{width:560px}
+.mdg-list{height:300px}
+.mdg-row{grid-template-columns:1fr auto;grid-template-rows:auto;padding:4px 9px}
+.mdg-row.have .lyrs-t{color:#8fbf8f;font-weight:normal}
+.mdg-row.on{background:#203a20}
+.mdg-row.on .lyrs-t::after{content:none}
+.mdg-status{color:#c8cad8;font:11px var(--font);min-height:15px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lyrs-smart{display:inline-flex;align-items:center;gap:6px}
 .lyrs-smart i{width:7px;height:7px;background:#253225;border:1px solid #000;box-shadow:inset 1px 1px 0 #0006}
 .lyrs-smart.on i{background:#3f3;box-shadow:0 0 4px #3f3}

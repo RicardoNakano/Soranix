@@ -1067,6 +1067,22 @@ async function scMoveSongs(p, tracks, where) {
     renderView(); DB.del('sc:pl:' + p.id);
   } catch (e) { showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500); }
 }
+/* dragged up or down in your open SoundCloud playlist: shown right away, then saved there
+   (one change: the playlist's new order); put back as it was if SoundCloud refuses */
+async function scDropSongs(idx, gap) {
+  const p = scOpenOwn(), v = L.view; if (!p) return;
+  const old = v.rows, { list, at } = moveBlock(old, idx, gap);
+  const ids = idx.map(i => old[i].id), before = list[at + idx.length]?.id ?? null;
+  v.rows = list; L.sel = new Set(idx.map((_, k) => at + k)); renderView();
+  try {
+    await ytCall('moveInPlaylist', p.id, ids, { before });
+    v.all = null; DB.del('sc:pl:' + p.id);
+    showMsg(idx.length > 1 ? `MOVED ${idx.length} SONGS` : 'MOVED: ' + list[at].name.toUpperCase(), 1500);
+  } catch (e) {
+    if (L.view === v) { v.rows = old; L.sel.clear(); renderView(); }
+    showMsg('SOUNDCLOUD: ' + e.message.toUpperCase(), 4500);
+  }
+}
 /* a song's own page, on whichever service it's from (for Copy link) */
 async function songLinkOf(r) {
   if (!r) return '';

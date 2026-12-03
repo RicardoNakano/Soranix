@@ -568,12 +568,18 @@ function drawMarquee(now) {
   if (now - S.marqT > 140) { S.marqT = now; S.marqX = (S.marqX + 2) % half; span.style.transform = `translateX(${-S.marqX}px)`; }
 }
 let lastFrame = 0;
+/* nobody can see Soranix (minimized, in the tray): nothing is drawn. The desktop app says so
+   (the browser doesn't: background throttling is off so playback keeps going). */
+S.layerHidden = false;
+const unseen = () => document.visibilityState === 'hidden' || S.layerHidden;
+window.desktop?.onLayerShown?.(v => { S.layerHidden = !v; if (v) { lastTimeKey = ''; visIdle = false; VZ.idle = false; } });
 function frame(now) {
   requestAnimationFrame(frame);
-  if (document.visibilityState === 'hidden') return;          // minimized: draw nothing
+  if (unseen()) return;                                       // minimized / in the tray: draw nothing
   if (now - lastFrame < 1000 / 30 - 2) return;                // ~30 frames a second is plenty
   lastFrame = now;
   drawTime(); drawVis(); drawMarquee(now); lyricsTick();
+  if (isShown('vz')) vzDraw();
   if (MINI.on) drawMini(now);
   if (VL.on || VL.cur !== -2) visLyricsTick();
   const sk = $('#seek');
@@ -1023,7 +1029,7 @@ const LIBX = { filter: null, albums: null, artists: null, shows: null, err: {} }
 function renderTreeHead() {
   if (YT.on) return ytTreeHead();
   $('#treehead').innerHTML =
-    `<div class="th-top"><span class="th-title">Your Library</span>${thToggles()}` +
+    `<div class="th-top"><span class="th-title">Spotify</span>${thToggles()}` +
     `<button class="btn sm th-plus" id="th-refresh" title="Refresh your playlists from Spotify">\u27F3</button>` +
     `<button class="btn sm th-plus" id="th-new" title="Create playlist">+</button></div>` +
     `<div class="chips">${LIBX.filter ? `<button class="btn sm chip x" data-chip="" title="Show everything">×</button>` : ''}` +
@@ -1600,13 +1606,14 @@ async function libSend(replace) {
 }
 
 /* ------------------------------------------------------------------ windows */
-const WINS = ['main', 'eq', 'pl', 'lib', 'lyr', 'art', 'md', 'qu', 'mx', 'eqz'];
+const WINS = ['main', 'eq', 'pl', 'lib', 'lyr', 'art', 'md', 'qu', 'mx', 'eqz', 'vz'];
 let zTop = 10;
 const winEl = k => $(`.win[data-win="${k}"]`);
 const isShown = k => !winEl(k).classList.contains('hidden');
 function showWin(k, on) {
   winEl(k).classList.toggle('hidden', !on);
   if (k === 'md' && !on) mdFullscreen(null);
+  if (on && !(k === 'md' && MD.fullscreen)) bringOnScreen(winEl(k));
   const vis = LS.get('shown', { eq: false, pl: false, lib: true }); vis[k] = on; LS.set('shown', vis);
   $('#tog-eq')?.classList.toggle('on', isShown('eq')); $('#tog-pl').classList.toggle('on', isShown('pl')); $('#tog-eqz').classList.toggle('on', isShown('eqz'));
   if (on) focusWin(winEl(k));
@@ -1655,11 +1662,29 @@ function keepVisible() {
   for (const k of WINS) {
     const el = winEl(k);
     if (k === 'md' && MD.fullscreen) continue;
-    if (el.classList.contains('hidden') || displayOf(el)) continue;
-    const d = primaryDisplay();
-    el.style.left = d.x + 24 + n * 24 + 'px'; el.style.top = d.y + 24 + n * 24 + 'px'; n++;
+    if (el.classList.contains('hidden') || titleOnScreen(el)) continue;
+    centreOnScreen(el); n++;
   }
   if (n) savePos();
+}
+/* Is the window's whole title bar on one monitor? (A window can hang off a screen's edge,
+   but never so far you can't grab it, and never across the gap between two screens.) */
+function titleOnScreen(el) {
+  const r = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: Math.min(el.offsetHeight, 14) };
+  return displays().some(d => inside(r, d));
+}
+/* Put a window in the middle of the player's monitor (the main monitor if the player is lost),
+   never in the middle of the whole desktop, which spans every monitor. */
+function centreOnScreen(el) {
+  const main = winEl('main');
+  const d = (el !== main && titleOnScreen(main) && displayOf(main)) || primaryDisplay();
+  el.style.left = Math.round(d.x + Math.max(0, (d.w - el.offsetWidth) / 2)) + 'px';
+  el.style.top = Math.round(d.y + Math.max(0, (d.h - el.offsetHeight) / 2)) + 'px';
+}
+/* A window being opened that would land off-screen or between monitors: centre it instead. */
+function bringOnScreen(el) {
+  if (titleOnScreen(el)) return;
+  centreOnScreen(el); savePos();
 }
 function layoutDefault() {
   const m = winEl('main'), e = winEl('eq'), p = winEl('pl'), l = winEl('lib');
@@ -1709,7 +1734,7 @@ function reportShape() {
   if (key !== lastShape) { lastShape = key; window.desktop.layerShape(rects, !!full); }
 }
 // cheap check a few times a second (windows move, menus open, dialogs appear, sizes change)
-if (window.desktop) setInterval(reportShape, 150);
+if (window.desktop) setInterval(() => { if (!S.layerHidden) reportShape(); }, 150);
 function savePos() {
   LS.set('pos', Object.fromEntries(WINS.map(k => {
     const el = winEl(k), saved = k === 'md' && MD.fullscreen?.saved;
@@ -1832,8 +1857,11 @@ function showMenuLevel(items, x, y, depth, parentRect) {
     `<span class="ky">${esc(it.key || '')}</span><span class="ar">${it.sub ? '▶' : ''}</span></div>`).join('');
   $('#desktop').appendChild(el);
   el.style.display = 'block';
-  const W = el.offsetWidth, H = el.offsetHeight;
   const area = mdMenuBounds(parentRect?.left ?? x, parentRect?.top ?? y);
+  // taller than the screen (a long list of playlists): it scrolls by itself while the mouse is
+  // near its top or bottom edge (the arrows), and with the mouse wheel
+  if (el.offsetHeight > area.height - 4) menuScroller(el, depth, area.height - 4);
+  const W = el.offsetWidth, H = el.offsetHeight;
   if (parentRect) {
     x = parentRect.right - 3; y = parentRect.top - 3;
     if (x + W > area.x + area.width) x = parentRect.left - W + 3;
@@ -1861,6 +1889,36 @@ function showMenuLevel(items, x, y, depth, parentRect) {
     if (it.sub) { closeMenus(depth + 1); MENU.stack.length = depth + 1; openSub(it, d, depth); return; }
     closeMenus(); it.fn?.();
   });
+}
+function menuScroller(el, depth, maxH) {
+  el.classList.add('scrolls');
+  el.style.maxHeight = maxH + 'px';
+  el.insertAdjacentHTML('afterbegin', '<div class="ms up">▲</div>');
+  el.insertAdjacentHTML('beforeend', '<div class="ms dn">▼</div>');
+  const ZONE = 40, FAST = 14; // px from the edge where it starts scrolling, px per frame at the edge
+  let speed = 0, raf = 0;
+  const arrows = () => {
+    $('.ms.up', el).classList.toggle('off', el.scrollTop <= 0);
+    $('.ms.dn', el).classList.toggle('off', el.scrollTop >= el.scrollHeight - el.clientHeight - 1);
+  };
+  const moved = () => { arrows(); if (MENU && MENU.stack.length > depth + 1) { closeMenus(depth + 1); MENU.stack.length = depth + 1; } };
+  const step = () => {
+    raf = 0;
+    if (!speed || !el.isConnected) return;
+    const before = el.scrollTop;
+    el.scrollTop += speed;
+    if (el.scrollTop !== before) moved();
+    raf = requestAnimationFrame(step);
+  };
+  el.addEventListener('mousemove', e => {
+    const r = el.getBoundingClientRect(), y = e.clientY - r.top;
+    // faster the closer to the edge
+    speed = y < ZONE ? -Math.ceil(FAST * (ZONE - y) / ZONE) : y > r.height - ZONE ? Math.ceil(FAST * (y - (r.height - ZONE)) / ZONE) : 0;
+    if (speed && !raf) raf = requestAnimationFrame(step);
+  });
+  el.addEventListener('mouseleave', () => { speed = 0; });
+  el.addEventListener('wheel', e => { e.preventDefault(); el.scrollTop += e.deltaY; moved(); }, { passive: false });
+  arrows();
 }
 async function openSub(it, d, depth) {
   let sub = typeof it.sub === 'function' ? await it.sub() : it.sub;
@@ -2100,6 +2158,7 @@ function mainMenu(e) {
     ['Playlist window', () => showWin('pl', !isShown('pl'))],
     ['Up Next window', () => showWin('eq', !isShown('eq'))],
     ['Queue window', () => toggleQueueWin()],
+    ['Visualizer window', () => toggleVizWin()],
     ['Equalizer window   (Alt+G)', () => toggleEqWin()],
     ['Now Playing window', () => toggleLyrics()],
     // (also the library header's Discord button)
@@ -2220,7 +2279,7 @@ function reveal() {
 }
 setTimeout(reveal, 3000);   // whatever happens, never stay invisible
 async function boot() {
-  setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupEq(); setupReorder(); setupMini(); setupMyLists();
+  setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupVisualizer(); setupEq(); setupReorder(); setupMini(); setupMyLists();
   renderStatus();
   skinStart();   // the skin you wear (main menu > Skins): before Choose your music, so it wears it too
   requestAnimationFrame(frame);
@@ -3697,6 +3756,7 @@ function applySizes() {
   }
   if (sz.pl) { $('#w-pl .zoom').style.width = sz.pl[0] + 'px'; $('#pllist').style.height = sz.pl[1] + 'px'; }
   if (sz.qu) { $('#w-qu .zoom').style.width = sz.qu[0] + 'px'; $('#qu-list').style.height = sz.qu[1] + 'px'; }
+  if (sz.vz) { $('#w-vz .zoom').style.width = sz.vz[0] + 'px'; $('#vz-cv').style.height = sz.vz[1] + 'px'; }
   const tw = LS.get('treeW'); if (tw) $('.treecol').style.width = tw + 'px';
 }
 function saveSize(k, w, h) { const sz = LS.get('sizes', {}); sz[k] = [Math.round(w), Math.round(h)]; LS.set('sizes', sz); markMoved(k); }
@@ -3785,6 +3845,19 @@ function setupResizing() {
     qmv.start = () => { qw0 = qz.offsetWidth; qh0 = ql.offsetHeight; };
     dragResize(qg, qmv, () => saveSize('qu', qz.offsetWidth, ql.offsetHeight));
   }
+  // Visualizer: same grip, any size
+  {
+    const vz = $('#w-vz .zoom'), vc = $('#vz-cv');
+    const vg = document.createElement('div'); vg.className = 'plgrip'; vg.title = 'Drag to resize'; vz.appendChild(vg);
+    let vw0, vh0;
+    const vmv = (dx, dy) => {
+      const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
+      vz.style.width = Math.max(200, Math.round(vw0 + dx / k)) + 'px';
+      vc.style.height = Math.max(40, Math.round(vh0 + dy / k)) + 'px';
+    };
+    vmv.start = () => { vw0 = vz.offsetWidth; vh0 = vc.offsetHeight; };
+    dragResize(vg, vmv, () => saveSize('vz', vz.offsetWidth, vc.offsetHeight));
+  }
   // library sidebar divider
   const split = $('#libsplit'), tree = $('.treecol');
   let tw0;
@@ -3871,6 +3944,7 @@ const ABOUT_TEXT = [
   '- Click the time display to switch elapsed / remaining; click the visualizer to change its style',
   '- Library, Now Playing, Artist and Playlist windows can be resized; columns too',
   '- Main menu > Skins: classic Winamp skins (.wsz)',
+  '- More MilkDrop presets: right-click MilkDrop > MilkDrop presets > Get more presets (or drop a Butterchurn .json preset on Soranix)',
   '- Menu > Settings resets window positions, sizes and column widths',
   '',
   'GOOD TO KNOW',
@@ -3892,7 +3966,7 @@ const ABOUT_CREDITS = [
   'MORE',
   'Artist info: MusicBrainz and Wikipedia',
   'Similar music: Deezer (related artists)',
-  'Visualizer: Butterchurn (MilkDrop presets)',
+  'Visualizer: Butterchurn and its preset collection (MilkDrop presets by their many authors)',
   'Skins: the classic Winamp 2 skin format (.wsz); many at the Winamp Skin Museum (skins.webamp.org)',
   'Desktop app: Electron (castLabs build with Widevine)',
   '',
@@ -4092,6 +4166,7 @@ if (window.desktop) setTimeout(() => startAudioCapture(), 1500);
 const MD = {
   vis: null, presets: null, names: [], idx: 0, auto: LS.get('mdAuto', true), autoAt: 0,
   raf: 0, size: '', maxTexture: 0, fake: null, fullscreen: null, spanPair: null, hintTimer: 0,
+  builtin: null, mine: new Set(), onlyMine: LS.get('mdOnlyMine', false),   // (presets: Soranix's own / yours, see mdNames)
 };
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -4115,7 +4190,332 @@ function fakeAudio(ctx) {
   }, 30);
   return g;
 }
-async function ensureMilkdrop() {
+/* ---- More MilkDrop presets: your own, in the Presets folder (%APPDATA%/Soranix/Presets).
+   Get presets downloads them from Butterchurn's preset collection (butterchurn-presets on npm, MIT,
+   through the jsDelivr CDN; Soranix ships 245 of its presets, the collection has about 1,750); or
+   load a Butterchurn .json preset file, or drop one on Soranix. Classic .milk files need converting
+   to .json first. */
+const MD_PACK = 'butterchurn-presets@2.4.7';
+const MD_CDN = `https://cdn.jsdelivr.net/npm/${MD_PACK}/presets/converted/`;
+/* Butterchurn runs a preset's equations as JavaScript, so every preset that didn't come with
+   Soranix is rebuilt before it's used: only numbers in its settings, its shaders as text (they run
+   on the graphics card, not as JavaScript), and its equations checked word by word: MilkDrop math
+   only (a.<variable>, numbers, operators, Math and Butterchurn's own functions, called right away),
+   with every [index] made a number, so an equation can't reach anything but the visualizer's own
+   numbers. All 1,752 of the collection's presets that pass compute the same as before. */
+const MD_MATH = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'abs', 'floor', 'ceil', 'round', 'min', 'max', 'exp', 'log', 'sqrt', 'pow', 'sign', 'trunc']);
+const MD_FUNS = new Set(['div', 'sqrt', 'sqr', 'pow', 'mod', 'above', 'below', 'equal', 'bnot', 'band', 'bor', 'bitand', 'bitor', 'sigmoid', 'sign', 'rand', 'randint', 'log10']);
+const MD_WORDS = new Set(['var', 'for', 'do', 'while', 'if', 'else']);
+const mdBadName = n => /^__/.test(n) || n in Object.prototype || n === 'prototype';
+function mdCleanEq(src, where) {
+  if (src == null || src === '') return '';
+  if (typeof src !== 'string' || src.length > 200000) throw new Error(where + ': not text');
+  const re = /\s+|(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_$][\w$]*)|("[A-Za-z_$][\w$]*"|'[A-Za-z_$][\w$]*')|(>>>=?|>>=?|<<=?|===?|!==?|&&|\|\||\+\+|--|[-+*\/%&|^]=?|[<>]=?|[!~?:;,.(){}\[\]=])/y;
+  const toks = [];
+  for (let m; re.lastIndex < src.length;) {
+    const at = re.lastIndex;
+    if (!(m = re.exec(src))) throw new Error(`${where}: "${src.slice(at, at + 12)}" isn't MilkDrop math`);
+    if (m[1]) toks.push({ t: 'num', v: m[1] });
+    else if (m[2]) toks.push({ t: 'id', v: m[2] });
+    else if (m[3]) toks.push({ t: 'str', v: '"' + m[3].slice(1, -1) + '"' });   // (a['x'] from .milk files: written a["x"])
+    else if (m[4]) toks.push({ t: 'op', v: m[4] });
+  }
+  const out = [], stack = [], at = i => toks[i] || {};
+  // the .milk converter writes some if-branches as (function(){ ...; return x; })(): allowed in
+  // exactly that shape, run on the spot (its body is checked like the rest)
+  let depth = 0, callNext = false;
+  const iife = [];
+  for (let i = 0; i < toks.length; i++) {
+    const k = toks[i], p = at(i - 1), n = at(i + 1);
+    if (callNext && !(k.v === '(' && n.v === ')')) throw new Error(where + ': a function not run on the spot');
+    if (k.t === 'num') { out.push(k.v); continue; }
+    if (k.t === 'str') {
+      // only a["name"] (how the converter writes a.var / a.in / a.const)
+      if (!(p.v === '[' && at(i - 2).v === 'a' && n.v === ']') || mdBadName(k.v.slice(1, -1))) throw new Error(where + ': text in an equation');
+      out.push(k.v); continue;
+    }
+    if (k.t === 'id') {
+      if (p.v === '.') {
+        const owner = at(i - 2).v;
+        if (owner === 'a') { if (mdBadName(k.v)) throw new Error(`${where}: a.${k.v} isn't allowed`); out.push(k.v); continue; }
+        if (owner === 'Math' && MD_MATH.has(k.v) && n.v === '(') { out.push(k.v); continue; }
+        throw new Error(`${where}: .${k.v} isn't allowed`);
+      }
+      if (k.v === 'a') { if (n.v !== '.' && n.v !== '[') throw new Error(where + ': a used on its own'); out.push(k.v); continue; }
+      if (k.v === 'Math') { if (n.v !== '.') throw new Error(where + ': Math used on its own'); out.push(k.v); continue; }
+      if (MD_FUNS.has(k.v)) { if (n.v !== '(') throw new Error(`${where}: ${k.v} used without calling it`); out.push(k.v); continue; }
+      if (MD_WORDS.has(k.v)) { out.push(k.v); continue; }
+      if (k.v === 'function') {
+        if (!(p.v === '(' && n.v === '(' && at(i + 2).v === ')' && at(i + 3).v === '{')) throw new Error(where + ': functions only as (function(){...})()');
+        iife.push(depth); out.push(k.v); continue;
+      }
+      if (k.v === 'return') { if (!iife.length) throw new Error(where + ': return outside (function(){...})()'); out.push(k.v); continue; }
+      // loop counters: b-e (the collection's presets), mdparser_idx1 / mdparser_count1... (.milk files converted here)
+      if (/^([b-e]|mdparser_(?:idx|count)\d+)$/.test(k.v) && !(k.v in window)) { out.push(k.v); continue; }
+      throw new Error(`${where}: "${k.v}" isn't MilkDrop math`);
+    }
+    if (k.v === '.') { if (!(p.v === 'a' || p.v === 'Math') || n.t !== 'id') throw new Error(where + ': . not after a or Math'); out.push('.'); continue; }
+    if (k.v === '(') {
+      if (callNext) { callNext = false; depth++; out.push('('); continue; }   // (function(){...}) ( ) : run on the spot
+      // a call only right after Math.x or one of Butterchurn's functions (checked above)
+      if ((p.t === 'id' && !MD_WORDS.has(p.v) && !MD_FUNS.has(p.v) && p.v !== 'function' && p.v !== 'return' &&!(at(i - 2).v === '.' && at(i - 3).v === 'Math')) || p.v === ')' || p.v === ']')
+        throw new Error(where + ': calls only MilkDrop functions');
+      depth++; out.push('('); continue;
+    }
+    if (k.v === ')') {
+      depth--;
+      if (iife.length && depth === iife[iife.length - 1] - 1) { iife.pop(); callNext = true; }
+      out.push(')'); continue;
+    }
+    if (k.v === '[') {
+      if (n.t === 'str') { stack.push(']'); out.push('['); continue; }
+      // indexes only on a's variables (megabuf[i]), and always as a number
+      if (!(p.t === 'id' && at(i - 2).v === '.' && at(i - 3).v === 'a') && p.v !== ']') throw new Error(where + ': [ ] only on a variable');
+      stack.push(')]'); out.push('[+('); continue;
+    }
+    if (k.v === ']') { const s = stack.pop(); if (!s) throw new Error(where + ': unbalanced ]'); out.push(s); continue; }
+    out.push(k.v);
+  }
+  if (stack.length || depth || iife.length || callNext) throw new Error(where + ': unbalanced ( ) or [ ]');
+  const code = out.join(' ') + ';';   // (spaces: "- -.5" must not become "--.5")
+  new Function('a', code + ' return a;');   // a syntax check only: compiled, not run
+  return code;
+}
+function mdCleanVals(v, where) {
+  const o = {};
+  if (v == null) return o;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new Error(where + ': settings are not a list');
+  for (const [k, x] of Object.entries(v)) {
+    if (x == null) continue;   // (the .milk converter leaves some empty)
+    if (!/^[A-Za-z_]\w*$/.test(k) || mdBadName(k)) throw new Error(`${where}: setting ${k} isn't allowed`);
+    if (typeof x === 'boolean') { o[k] = +x; continue; }
+    if (typeof x !== 'number' || !Number.isFinite(x)) throw new Error(`${where}: setting ${k} isn't a number`);
+    o[k] = x;
+  }
+  return o;
+}
+function mdClean(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p) || !p.baseVals) throw new Error('not a Butterchurn preset');
+  const shader = (s, w) => { if (s == null) return ''; if (typeof s !== 'string' || s.length > 300000) throw new Error(w + ' shader is not text'); return s; };
+  const list = (l, w) => { if (l == null) return []; if (!Array.isArray(l) || l.length > 16) throw new Error(w + ' is not a list'); return l; };
+  return {
+    baseVals: mdCleanVals(p.baseVals, 'settings'),
+    init_eqs_str: mdCleanEq(p.init_eqs_str, 'init'),
+    frame_eqs_str: mdCleanEq(p.frame_eqs_str, 'frame'),
+    pixel_eqs_str: mdCleanEq(p.pixel_eqs_str, 'pixel'),
+    warp: shader(p.warp, 'warp'),
+    comp: shader(p.comp, 'comp'),
+    shapes: list(p.shapes, 'shapes').map((s, i) => ({
+      baseVals: mdCleanVals(s?.baseVals, 'shape ' + (i + 1)),
+      init_eqs_str: mdCleanEq(s?.init_eqs_str, 'shape ' + (i + 1)),
+      frame_eqs_str: mdCleanEq(s?.frame_eqs_str, 'shape ' + (i + 1)),
+    })),
+    waves: list(p.waves, 'waves').map((s, i) => ({
+      baseVals: mdCleanVals(s?.baseVals, 'wave ' + (i + 1)),
+      init_eqs_str: mdCleanEq(s?.init_eqs_str, 'wave ' + (i + 1)),
+      frame_eqs_str: mdCleanEq(s?.frame_eqs_str, 'wave ' + (i + 1)),
+      point_eqs_str: mdCleanEq(s?.point_eqs_str, 'wave ' + (i + 1)),
+    })),
+  };
+}
+// the presets MilkDrop goes through: Soranix's own and yours, or only yours
+function mdNames() {
+  const cur = MD.names[MD.idx];
+  const mine = [...MD.mine];
+  MD.names = (MD.onlyMine && mine.length ? mine : [...new Set([...Object.keys(MD.presets || {}), ...mine])]).sort((a, b) => a.localeCompare(b));
+  const i = MD.names.indexOf(cur); MD.idx = i < 0 ? 0 : i;
+}
+async function mdLoadMine() {
+  try { MD.mine = new Set(await window.desktop?.presets?.('list') || []); } catch { MD.mine = new Set(); }
+  if (MD.presets) mdNames();
+}
+// one of your presets, read and rebuilt the first time it plays
+async function mdMine(name) {
+  if (MD.presets[name]) return MD.presets[name];
+  const p = mdClean(JSON.parse(await window.desktop.presets('read', name)));
+  MD.presets[name] = p; return p;
+}
+// save a preset (text of a .json file) in the Presets folder, after checking it
+async function mdAdd(name, text) {
+  const p = mdClean(JSON.parse(text));
+  const n = await window.desktop.presets('add', name, text);
+  MD.mine.add(n);
+  if (MD.presets) { MD.presets[n] = p; mdNames(); }
+  return n;
+}
+async function mdAddFiles(files) {
+  const ok = [], bad = [];
+  for (const f of files) {
+    if (/\.milk$/i.test(f.name)) { bad.push(`${f.name}: a classic .milk file (Soranix plays Butterchurn .json presets; .milk needs converting first)`); continue; }
+    try { ok.push(await mdAdd(f.name.replace(/\.json$/i, ''), await f.text())); } catch (e) { bad.push(`${f.name}: ${e.message}`); }
+  }
+  if (ok.length) {
+    showMsg(ok.length === 1 ? 'PRESET ADDED: ' + ok[0].toUpperCase() : ok.length + ' PRESETS ADDED', 2500);
+    if (!isShown('md')) await toggleMilkdrop(true);
+    if (MD.vis) mdPreset(MD.names.indexOf(ok[0]), 0);
+  }
+  if (bad.length) winAlert((ok.length ? 'Some files were not added:\n\n' : 'Not added:\n\n') + bad.slice(0, 8).join('\n') + (bad.length > 8 ? `\n...and ${bad.length - 8} more` : ''), { title: 'MILKDROP PRESETS' });
+}
+function mdPickFiles() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,.milk'; i.multiple = true;
+  i.onchange = () => i.files.length && mdAddFiles([...i.files]); i.click();
+}
+async function mdRemove() {
+  const n = MD.names[MD.idx]; if (!MD.mine.has(n)) return;
+  if (!await winConfirm(`Remove the preset "${n}" from your presets?`, { title: 'MILKDROP PRESETS', ok: 'Remove' })) return;
+  await window.desktop.presets('remove', n).catch(() => {});
+  MD.mine.delete(n); if (!MD.builtin.has(n)) delete MD.presets[n];
+  const i = MD.idx; mdNames(); mdPreset(Math.min(i, MD.names.length - 1));
+  showMsg('PRESET REMOVED', 1500);
+}
+function mdOnlyMine(on) {
+  if (on && !MD.mine.size) return showMsg('NO PRESETS OF YOUR OWN YET: GET SOME FIRST', 2500);
+  MD.onlyMine = on; LS.set('mdOnlyMine', on);
+  if (MD.presets) { mdNames(); if (on && !MD.mine.has(MD.names[MD.idx])) mdPreset(Math.floor(Math.random() * MD.names.length)); }
+  showMsg(on ? 'MILKDROP: ONLY YOUR PRESETS' : 'MILKDROP: ALL PRESETS', 1500);
+}
+
+/* Get presets: the collection's list (one request, kept for a week), the ones Soranix doesn't
+   have yet. Click one to try it in MilkDrop (it isn't kept); Add keeps the picked one, Add all
+   keeps every one in the list (with the search, every one that matches). */
+async function mdCatalog() {
+  const kept = LS.get('mdCatalog', null);
+  if (kept?.pack === MD_PACK && Date.now() - kept.at < 7 * DAY) return kept.names;
+  const r = await fetch(`https://data.jsdelivr.com/v1/package/npm/${MD_PACK}`);
+  if (!r.ok) throw new Error('the preset list answered ' + r.status);
+  const j = await r.json();
+  const names = (j.files?.find(f => f.name === 'presets')?.files?.find(f => f.name === 'converted')?.files || [])
+    .filter(f => f.type === 'file' && /\.json$/i.test(f.name)).map(f => f.name.slice(0, -5));
+  if (!names.length) throw new Error('the preset list was empty');
+  LS.set('mdCatalog', { pack: MD_PACK, at: Date.now(), names });
+  return names;
+}
+async function mdFetch(name) {
+  const r = await fetch(MD_CDN + encodeURIComponent(name) + '.json');
+  if (!r.ok) throw new Error('download answered ' + r.status);
+  const text = await r.text();
+  if (text.length > 2e6) throw new Error('preset too big');
+  return { text, preset: mdClean(JSON.parse(text)) };
+}
+async function getPresets() {
+  if ($('.dlg-back .mdg-dlg')) return $('.mdg-dlg input').focus();
+  closeMenus();
+  if (!isShown('md')) toggleMilkdrop(true);
+  const back = document.createElement('div');
+  back.className = 'dlg-back';
+  const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
+  Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
+  back.innerHTML =
+    `<div class="win dlg wide active mdg-dlg" role="dialog" aria-label="Get MilkDrop presets">` +
+    `<div class="title"><span class="ridge"></span><span class="tname">GET MILKDROP PRESETS</span><span class="ridge"></span><span class="tbtn" data-x title="Close">&times;</span></div>` +
+    `<div class="dlg-body">` +
+    `<div class="lyrs-for">Free presets from Butterchurn's preset collection. Click one to try it in MilkDrop; Add keeps it.</div>` +
+    `<div class="lyrs-q"><label class="dlg-f"><span>Search</span><input data-q placeholder="a name or an artist (Flexi, Geiss, Rovastar...)" spellcheck="false" autocomplete="off"></label></div>` +
+    `<div class="lyrs-list mdg-list" role="listbox"><div class="lyrs-msg">Getting the list...</div></div>` +
+    `<div class="mdg-status"></div>` +
+    `<div class="dlg-btns"><button class="btn" data-folder title="Your presets are kept here">Open the presets folder</button><span class="lyrs-gap"></span>` +
+    `<button class="btn" data-all disabled>Add all</button><button class="btn yellow" data-add disabled>Add</button><button class="btn" data-c>Close</button></div>` +
+    `</div></div>`;
+  $('#desktop').appendChild(back);
+  const active = floatDlg(back);
+  const list = $('.mdg-list', back), q = $('[data-q]', back), status = $('.mdg-status', back), add = $('[data-add]', back), all = $('[data-all]', back);
+  let names = [], shown = [], pick = null, busy = false, tries = 0;
+  const tried = new Map();   // name -> downloaded text (kept until the window closes, so Add needs no second download)
+  const close = () => { busy = false; back.remove(); removeEventListener('keydown', keys, true); };
+  const keys = e => {
+    if (!active()) return;
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.key === 'Enter' && pick) { e.preventDefault(); add.click(); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.querySelector('.lyrs-row')) {
+      e.preventDefault();
+      const rows = [...list.querySelectorAll('.lyrs-row')], i = rows.indexOf(document.activeElement);
+      const r = rows[e.key === 'ArrowDown' ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)] || rows[0];
+      r.focus(); r.click();
+    }
+  };
+  addEventListener('keydown', keys, true);
+  const have = n => MD.mine.has(n) || MD.builtin?.has(n);
+  const render = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    shown = names.filter(n => words.every(w => n.toLowerCase().includes(w)));
+    const fresh = shown.filter(n => !have(n)).length;
+    all.textContent = fresh ? `Add all ${fresh}` : 'Add all'; all.disabled = !fresh || busy;
+    add.disabled = !pick || have(pick) || busy;
+    if (!shown.length) { list.innerHTML = `<div class="lyrs-msg">No presets match "${esc(q.value)}".</div>`; return; }
+    list.innerHTML = shown.map((n, i) => `<button class="lyrs-row mdg-row${n === pick ? ' on' : ''}${have(n) ? ' have' : ''}" data-i="${i}" title="${esc(n)}">` +
+      `<span class="lyrs-t">${esc(n)}</span><span class="lyrs-k">${MD.builtin?.has(n) ? 'in Soranix' : MD.mine.has(n) ? 'added' : 'new'}</span></button>`).join('');
+  };
+  const tryIt = async n => {
+    pick = n; render();
+    list.querySelector('.mdg-row.on')?.focus();
+    if (!MD.vis && !(await ensureMilkdrop())) return;
+    const my = ++tries;
+    try {
+      let p = MD.presets[n];
+      if (!p) { status.textContent = 'Downloading ' + n + '...'; const got = await mdFetch(n); tried.set(n, got.text); p = got.preset; }
+      if (my !== tries || !back.isConnected) return;
+      MD.vis.loadPreset(p, 1.5);
+      $('#md-name').textContent = n; $('#md-name').title = n; MD.autoAt = performance.now();
+      status.textContent = have(n) ? `Playing: ${n}` : `Trying: ${n} (Add to keep it)`;
+    } catch (e) { if (my === tries) status.textContent = `${n}: ${e.message}`; }
+  };
+  list.onclick = e => { const r = e.target.closest('.mdg-row'); if (r) tryIt(shown[+r.dataset.i]); };
+  q.oninput = () => render();
+  add.onclick = async () => {
+    const n = pick; if (!n || have(n)) return;
+    busy = true; render();
+    try { await mdAdd(n, tried.get(n) || (await mdFetch(n)).text); MD.idx = MD.names.indexOf(n); status.textContent = 'Added: ' + n; }
+    catch (e) { status.textContent = `${n}: ${e.message}`; }
+    busy = false; if (back.isConnected) render();
+  };
+  all.onclick = async () => {
+    const todo = shown.filter(n => !have(n)); if (!todo.length) return;
+    if (todo.length > 20 && !await winConfirm(`Download ${todo.length} presets (about ${Math.max(1, Math.round(todo.length * 7.5 / 1000))} MB) into your presets folder?`, { title: 'MILKDROP PRESETS', ok: 'Download' })) return;
+    busy = true; render();
+    let done = 0, failed = 0, at = 0;
+    const one = async () => {
+      while (busy && at < todo.length) {
+        const n = todo[at++];
+        try { await mdAdd(n, tried.get(n) || (await mdFetch(n)).text); done++; } catch { failed++; }
+        status.textContent = `Downloading... ${done + failed} / ${todo.length}`;
+      }
+    };
+    await Promise.all([one(), one(), one(), one()]);   // 4 at a time
+    const stopped = !busy;
+    busy = false;
+    if (back.isConnected) { status.textContent = `${stopped ? 'Stopped: ' : ''}${done} preset${done === 1 ? '' : 's'} added${failed ? `, ${failed} skipped (not MilkDrop math only, or the download failed)` : ''}.`; render(); }
+    if (done) showMsg(done + ' PRESETS ADDED', 2000);
+  };
+  $('[data-folder]', back).onclick = () => window.desktop.presets('folder');
+  $('[data-c]', back).onclick = close;
+  $('[data-x]', back).onclick = close;
+  q.focus();
+  try {
+    if (!MD.builtin) await mdBuiltin();
+    names = await mdCatalog();
+    if (!back.isConnected) return;
+    // what Soranix and you don't have yet first, then the rest
+    names.sort((a, b) => (have(a) - have(b)) || a.localeCompare(b));
+    status.textContent = `${names.filter(n => !have(n)).length} presets you don't have yet, of ${names.length}.`;
+    render();
+  } catch (e) { list.innerHTML = `<div class="lyrs-msg">Could not get the preset list.<br>${esc(e.message)}</div>`; }
+}
+// the names of the presets that come with Soranix (without starting MilkDrop)
+async function mdBuiltin() {
+  if (MD.builtin) return MD.builtin;
+  await loadScript('vendor/butterchurnPresets.min.js');
+  await loadScript('vendor/butterchurnPresetsExtra.min.js');
+  const pk = x => (x?.default || x)?.getPresets?.() || {};
+  MD.builtin = new Set([...Object.keys(pk(window.butterchurnPresets)), ...Object.keys(pk(window.butterchurnPresetsExtra))]);
+  return MD.builtin;
+}
+// (one start at a time: the Get presets window and opening MilkDrop can both start it)
+function ensureMilkdrop() {
+  if (MD.vis) return Promise.resolve(true);
+  return MD.starting ||= mdStart().finally(() => { MD.starting = null; });
+}
+async function mdStart() {
   if (MD.vis) return true;
   const msg = $('#md-status');
   msg.textContent = 'Loading MilkDrop...';
@@ -4127,7 +4527,9 @@ async function ensureMilkdrop() {
   const bc = window.butterchurn?.default || window.butterchurn;
   const pk = x => (x?.default || x)?.getPresets?.() || {};
   MD.presets = Object.assign({}, pk(window.butterchurnPresets), pk(window.butterchurnPresetsExtra));
-  MD.names = Object.keys(MD.presets).sort((a, b) => a.localeCompare(b));
+  MD.builtin = new Set(Object.keys(MD.presets));
+  await mdLoadMine();   // (yours, from the Presets folder: read when they first play)
+  mdNames();
   await startAudioCapture();
   const ctx = AUD.ctx || new AudioContext();
   const cv = $('#mdcv');
@@ -4150,13 +4552,26 @@ async function ensureMilkdrop() {
   mdPreset(Math.floor(Math.random() * MD.names.length), 0);
   return true;
 }
-function mdPreset(i, blend = 2.7) {
+async function mdPreset(i, blend = 2.7, tries = 0) {
   if (!MD.vis || !MD.names.length) return;
   MD.idx = (i + MD.names.length) % MD.names.length;
   const name = MD.names[MD.idx];
-  try { MD.vis.loadPreset(MD.presets[name], blend); } catch (e) { console.log('[milkdrop] preset failed', name, e.message); }
-  $('#md-name').textContent = name; $('#md-name').title = name;
   MD.autoAt = performance.now();
+  let p = MD.presets[name];
+  if (!p && MD.mine.has(name)) {
+    try { p = await mdMine(name); }
+    catch (e) {
+      // one of yours that can't be used: say why once, and go on to the next one
+      console.log('[milkdrop] preset skipped', name, e.message);
+      showMsg('PRESET SKIPPED: ' + name.toUpperCase() + ' (' + e.message + ')', 3000);
+      MD.mine.delete(name); mdNames();
+      if (tries < 5 && MD.names.length) return mdPreset(MD.idx, blend, tries + 1);
+      return;
+    }
+    if (MD.names[MD.idx] !== name) return;   // (another preset was picked meanwhile)
+  }
+  try { MD.vis.loadPreset(p, blend); } catch (e) { console.log('[milkdrop] preset failed', name, e.message); }
+  $('#md-name').textContent = name; $('#md-name').title = name + (MD.mine.has(name) ? ' (yours)' : '');
 }
 let mdLast = 0;
 function mdRenderSize(w, h) {
@@ -4170,7 +4585,7 @@ function mdRenderSize(w, h) {
 }
 function mdFrame(now) {
   if (!MD.vis || !isShown('md')) { MD.raf = 0; return; }
-  if (document.visibilityState === 'hidden' || now - mdLast < 1000 / 60 - 2) { MD.raf = requestAnimationFrame(mdFrame); return; }
+  if (unseen() || now - mdLast < 1000 / 60 - 2) { MD.raf = requestAnimationFrame(mdFrame); return; }
   mdLast = now;
   const cv = $('#mdcv'), w = cv.clientWidth, h = cv.clientHeight;
   if (w > 0 && h > 0) {
@@ -4348,9 +4763,22 @@ function mdPresetItems() {
     { label: 'MilkDrop: random preset', disabled: !MD.vis, fn: () => mdPreset(Math.floor(Math.random() * MD.names.length)) },
     { label: 'MilkDrop: change preset every 20 s', check: MD.auto, fn: () => $('#md-auto').click() },
     { label: 'MilkDrop: show lyrics', check: VL.on, fn: () => setVisLyrics(!VL.on) },
+    { label: 'MilkDrop presets', sub: [
+      { label: 'Get more presets...', fn: getPresets },
+      { label: 'Load a preset file (.json)...', fn: mdPickFiles },
+      { label: 'Open the presets folder', fn: () => window.desktop?.presets?.('folder') },
+      '-',
+      { label: `Only my presets (${MD.mine.size})`, check: MD.onlyMine, disabled: !MD.mine.size && !MD.onlyMine, fn: () => mdOnlyMine(!MD.onlyMine) },
+      MD.mine.has(MD.names[MD.idx]) && { label: `Remove "${MD.names[MD.idx]}"...`, fn: mdRemove },
+    ].filter(Boolean) },
   ];
 }
 function setupMilkdrop() {
+  mdLoadMine();
+  addEventListener('drop', e => {
+    const fs = [...(e.dataTransfer?.files || [])].filter(f => /\.(json|milk)$/i.test(f.name)); if (!fs.length) return;
+    e.preventDefault(); e.stopPropagation(); mdAddFiles(fs);
+  }, true);
   // it was open: open it again (after switching between Spotify and YouTube Music, or a restart)
   if (LS.get('shown', {}).md) { winEl('md').classList.add('hidden'); setTimeout(() => toggleMilkdrop(true), 0); }
   $('#md-prev').onclick = () => mdPreset(MD.idx - 1);
@@ -4556,6 +4984,335 @@ function setupQueueWin() {
   renderQueue();
   // was open last time: opened again once the monitors are known (where it was, on its own monitor)
   if (LS.get('shown', {}).qu) { winEl('qu').classList.add('hidden'); Promise.race([S.displaysReady, sleep(1500)]).then(() => toggleQueueWin(true)); }
+}
+
+/* ------------------------------------------------------------------ Visualizer window
+   A big analyser in its own window, in several looks: Prev / Next / Random, a click on it (next
+   look) or right-click (pick one; or a new look with every song). It reads the same sound as the
+   main window's small one (the PC's sound, analysed here: no requests), and moves with the
+   simulated beat when that sound isn't available. Drawn only while the window is open. */
+const VZ_STYLES = [['fire', 'Fire bars'], ['silver', 'Silver bars'], ['mirror', 'Mirror glow'], ['scope', 'Scope'],
+  ['waterfall', 'Waterfall'], ['circle', 'Circle'], ['classic', 'Classic bars'],
+  ['rainbow', 'Rainbow bars'], ['neon', 'Neon mirror'], ['leds', 'LED dots'], ['line', 'Spectrum line'], ['stars', 'Starfield'],
+  ['tunnel', 'Tunnel'], ['ring', 'Ring wave'], ['phase', 'Phase scope'], ['fountain', 'Fountain'], ['plasma', 'Plasma']];
+const VZ = { style: LS.get('vzStyle', 0) % VZ_STYLES.length, auto: LS.get('vzAuto', false), bars: [], peaks: [], peakV: [],
+  sim: [...Array(128)].map(() => Math.random() * 6.28), lastUri: null, idle: false, key: '', fx: {} };
+const vzPlaying = () => !!(S.track && !S.paused && !S.stopped);
+/* n bands, bass on the left, 0..1 */
+function vzBands(n) {
+  const out = new Float32Array(n);
+  if (!vzPlaying()) return out;
+  if (audioLive()) {
+    AUD.an.getByteFrequencyData(AUD.freq);
+    const bins = AUD.freq.length, lo = 2, hi = Math.floor(bins * 0.72);
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(lo * Math.pow(hi / lo, i / n)), b = Math.max(a + 1, Math.floor(lo * Math.pow(hi / lo, (i + 1) / n)));
+      let m = 0; for (let k = a; k < b; k++) m = Math.max(m, AUD.freq[k]);
+      out[i] = Math.min(1, Math.max(0, (m - 20) / 215));
+    }
+    return out;
+  }
+  const t = performance.now() / 1000, beat = Math.exp(-((t * 1000) % 500) / 110);
+  for (let i = 0; i < n; i++) {
+    const bass = 1 - i / (n * 1.15);
+    const v = (0.33 + 0.28 * Math.sin(t * (2 + (i % 19) * 0.37) + VZ.sim[i % 128]) + 0.22 * Math.random()) * (0.5 + 0.5 * bass) + beat * bass * 0.45;
+    out[i] = Math.min(1, Math.max(0, v));
+  }
+  return out;
+}
+/* bars jump up and fall back gently; peaks stay a moment, then drop */
+function vzStep(n, fall = 0.035) {
+  if (VZ.bars.length !== n) { VZ.bars = new Array(n).fill(0); VZ.peaks = new Array(n).fill(0); VZ.peakV = new Array(n).fill(0); }
+  const b = vzBands(n);
+  for (let i = 0; i < n; i++) {
+    VZ.bars[i] = b[i] > VZ.bars[i] ? b[i] : Math.max(0, VZ.bars[i] - fall);
+    if (VZ.bars[i] >= VZ.peaks[i]) { VZ.peaks[i] = VZ.bars[i]; VZ.peakV[i] = -0.012; }
+    else { VZ.peakV[i] += 0.0016; VZ.peaks[i] = Math.max(0, VZ.peaks[i] - Math.max(0, VZ.peakV[i])); }
+  }
+  return VZ.bars;
+}
+/* how loud overall, and in the bass (0..1), for the looks that aren't bars */
+function vzLevel() { const b = vzStep(32, 0.04); let s = 0; for (const v of b) s += v; return { lvl: s / b.length, bass: (b[0] + b[1] + b[2] + b[3]) / 4 }; }
+/* the sound's wave, -1..1 (simulated when it isn't heard) */
+function vzWave(n) {
+  const out = new Float32Array(n);
+  if (!vzPlaying()) return out;
+  if (audioLive()) { for (let x = 0; x < n; x++) out[x] = (AUD.time[Math.floor(x / n * AUD.time.length)] - 128) / 128; return out; }
+  const t = performance.now() / 1000;
+  for (let x = 0; x < n; x++) out[x] = Math.sin(x * 0.09 + t * 9) * 0.4 + Math.sin(x * 0.023 - t * 4) * 0.3 + (Math.random() - 0.5) * 0.12;
+  return out;
+}
+const vzLin = (c, y0, y1, stops) => { const g = c.createLinearGradient(0, y0, 0, y1); stops.forEach(([o, col]) => g.addColorStop(o, col)); return g; };
+const VZ_DRAW = {
+  fire(c, W, H, d) {
+    c.fillStyle = '#050302'; c.fillRect(0, 0, W, H);
+    const bw = Math.max(3, Math.round(5 * d)), n = Math.floor(W / bw), bars = vzStep(n);
+    c.fillStyle = vzLin(c, H, 0, [[0, '#7a0000'], [0.35, '#e03000'], [0.7, '#ff9a00'], [1, '#ffe85a']]);
+    for (let i = 0; i < n; i++) { const h = Math.round(bars[i] * (H - 2)); if (h) c.fillRect(i * bw, H - h, bw - Math.max(1, Math.round(d)), h); }
+    c.fillStyle = '#fff6c8';
+    for (let i = 0; i < n; i++) if (VZ.peaks[i] > 0.02) c.fillRect(i * bw, H - 1 - Math.round(VZ.peaks[i] * (H - 2)), bw - Math.max(1, Math.round(d)), Math.max(1, Math.round(d)));
+  },
+  silver(c, W, H, d) {
+    c.fillStyle = vzLin(c, 0, H, [[0, '#1c1c1c'], [1, '#050505']]); c.fillRect(0, 0, W, H);
+    const bw = Math.max(2, Math.round(3 * d)), n = Math.floor(W / bw), bars = vzStep(n, 0.03);
+    c.fillStyle = vzLin(c, H, 0, [[0, '#3a3a3a'], [0.6, '#b8b8b8'], [1, '#ffffff']]);
+    const gap = Math.max(1, Math.round(d * 0.7));
+    for (let i = 0; i < n; i++) { const h = Math.round(bars[i] * (H - 3)); if (h) c.fillRect(i * bw, H - h, bw - gap, h); }
+    c.fillStyle = '#ffffff';
+    for (let i = 0; i < n; i++) if (VZ.peaks[i] > 0.02) c.fillRect(i * bw, H - 2 - Math.round(VZ.peaks[i] * (H - 3)), bw - gap, Math.max(1, Math.round(d)));
+  },
+  mirror(c, W, H, d) {
+    c.fillStyle = vzLin(c, 0, H, [[0, '#2b1450'], [0.62, '#1a0c33'], [1, '#0c0618']]); c.fillRect(0, 0, W, H);
+    const n = Math.max(24, Math.floor(W / (3 * d))), bars = vzStep(n, 0.03), base = Math.round(H * 0.66), step = W / (n - 1);
+    const shape = (k, s) => { c.beginPath(); c.moveTo(0, base); for (let i = 0; i < n; i++) c.lineTo(i * step, base - k * bars[i] * base * s); c.lineTo(W, base); c.closePath(); };
+    c.save();
+    c.shadowColor = '#40ffd0'; c.shadowBlur = 10 * d;
+    c.fillStyle = vzLin(c, base, 0, [[0, '#20c0a0'], [0.5, '#60ffe0'], [1, '#ffffff']]);
+    shape(1, 0.95); c.fill();
+    c.restore();
+    c.globalAlpha = 0.35; c.fillStyle = vzLin(c, base, H, [[0, '#40e0c0'], [1, '#40e0c000']]);
+    shape(-1, (H - base) / base * 0.9); c.fill(); c.globalAlpha = 1;
+    c.fillStyle = '#c8fff0'; c.fillRect(0, base, W, Math.max(1, Math.round(d)));
+  },
+  scope(c, W, H, d) {
+    c.fillStyle = '#020a04'; c.fillRect(0, 0, W, H);
+    c.fillStyle = '#0a2a12';
+    for (let x = 0; x < W; x += Math.round(16 * d)) c.fillRect(x, 0, 1, H);
+    for (let y = H / 2 % Math.round(16 * d); y < H; y += Math.round(16 * d)) c.fillRect(0, Math.round(y), W, 1);
+    const n = Math.max(64, Math.floor(W / d)), w = vzWave(n);
+    c.save(); c.strokeStyle = '#5cff7a'; c.lineWidth = Math.max(1, 1.3 * d); c.shadowColor = '#00ff40'; c.shadowBlur = 8 * d;
+    c.beginPath();
+    for (let i = 0; i < n; i++) { const x = i / (n - 1) * W, y = H / 2 + w[i] * (H / 2 - 3 * d); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+    c.stroke(); c.restore();
+  },
+  waterfall(c, W, H, d, fresh) {
+    // a new column on the right each frame, the rest slides left (loud = bright)
+    if (fresh) { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
+    const s = Math.max(1, Math.round(2 * d)), n = Math.max(32, Math.floor(H / Math.max(2, Math.round(2 * d)))), b = vzBands(n);
+    c.drawImage(c.canvas, -s, 0);
+    const bh = H / n;
+    for (let i = 0; i < n; i++) {
+      const v = b[i], y = H - (i + 1) * bh;
+      c.fillStyle = v < 0.02 ? '#000' : `hsl(${Math.round(250 - v * 250)},100%,${Math.round(8 + v * 52)}%)`;
+      c.fillRect(W - s, Math.floor(y), s, Math.ceil(bh));
+    }
+  },
+  circle(c, W, H, d) {
+    c.fillStyle = '#04040c'; c.fillRect(0, 0, W, H);
+    const n = 64, bars = vzStep(n, 0.03), cx = W / 2, cy = H / 2, m = Math.min(W, H), r0 = m * 0.2, len = m * 0.28;
+    const rot = performance.now() / 9000;
+    c.lineWidth = Math.max(1.5, (2 * Math.PI * r0 / n) * 0.55); c.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const k = i < n / 2 ? i : n - 1 - i, v = bars[k * 2 % n] || bars[k], a = rot + i / n * Math.PI * 2;
+      c.strokeStyle = `hsl(${Math.round(i / n * 360 + rot * 60) % 360},90%,${Math.round(45 + v * 25)}%)`;
+      c.beginPath(); c.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      c.lineTo(cx + Math.cos(a) * (r0 + 2 + v * len), cy + Math.sin(a) * (r0 + 2 + v * len)); c.stroke();
+    }
+    const avg = bars.reduce((x, y) => x + y, 0) / n;
+    c.fillStyle = `rgba(255,255,255,${0.06 + avg * 0.25})`; c.beginPath(); c.arc(cx, cy, r0 * (0.7 + avg * 0.25), 0, Math.PI * 2); c.fill();
+  },
+  classic(c, W, H, d) {
+    // the main window's analyser, big: the skin's own analyser colours when it has them
+    const v = SKIN.on && SKIN.vis?.length >= 24 ? SKIN.vis : null;
+    c.fillStyle = v ? v[0] : '#000'; c.fillRect(0, 0, W, H);
+    const px = Math.max(2, Math.round(2 * d)), bw = px * 4, n = Math.floor(W / bw), bars = vzStep(n);
+    const rows = Math.floor(H / px);
+    const col = f => v ? v[2 + Math.min(15, Math.floor((1 - f) * 16))] : f > 0.8 ? '#e02000' : f > 0.55 ? '#e0c000' : '#00c000';
+    for (let i = 0; i < n; i++) {
+      const h = Math.round(bars[i] * rows);
+      for (let y = 0; y < h; y++) { c.fillStyle = col(y / rows); c.fillRect(i * bw, H - (y + 1) * px, bw - px, px); }
+      if (VZ.peaks[i] > 0.02) { c.fillStyle = v ? v[23] : '#a8a8c8'; c.fillRect(i * bw, H - (Math.round(VZ.peaks[i] * rows) + 1) * px, bw - px, px); }
+    }
+  },
+  // ---- more looks
+  rainbow(c, W, H, d) {
+    c.fillStyle = '#050508'; c.fillRect(0, 0, W, H);
+    const bw = Math.max(3, Math.round(4 * d)), n = Math.floor(W / bw), bars = vzStep(n), gap = Math.max(1, Math.round(d)), hue = performance.now() / 40;
+    for (let i = 0; i < n; i++) {
+      const h = Math.round(bars[i] * (H - 2)), col = `hsl(${Math.round(i / n * 300 + hue) % 360},95%,55%)`;
+      if (h) { c.fillStyle = col; c.fillRect(i * bw, H - h, bw - gap, h); }
+      if (VZ.peaks[i] > 0.02) { c.fillStyle = '#fff'; c.fillRect(i * bw, H - 1 - Math.round(VZ.peaks[i] * (H - 2)), bw - gap, gap); }
+    }
+  },
+  neon(c, W, H, d) {
+    // bars grow both ways from the middle line
+    c.fillStyle = '#07020c'; c.fillRect(0, 0, W, H);
+    const bw = Math.max(3, Math.round(4 * d)), n = Math.floor(W / bw), bars = vzStep(n, 0.03), mid = H / 2, gap = Math.max(1, Math.round(d));
+    c.save(); c.shadowColor = '#ff3ad8'; c.shadowBlur = 8 * d;
+    c.fillStyle = vzLin(c, 0, H, [[0, '#ff4fd8'], [0.5, '#7af0ff'], [1, '#ff4fd8']]);
+    for (let i = 0; i < n; i++) { const h = Math.max(gap, Math.round(bars[i] * (mid - 2 * d))); c.fillRect(i * bw, mid - h, bw - gap, h * 2); }
+    c.restore();
+  },
+  leds(c, W, H, d) {
+    c.fillStyle = '#060606'; c.fillRect(0, 0, W, H);
+    const cell = Math.max(4, Math.round(6 * d)), cols = Math.floor(W / cell), rows = Math.floor(H / cell), bars = vzStep(cols), rad = cell * 0.36;
+    const ox = (W - cols * cell) / 2 + cell / 2, oy = H - (H - rows * cell) / 2 - cell / 2;
+    for (let i = 0; i < cols; i++) {
+      const lit = Math.round(bars[i] * rows), pk = Math.round(VZ.peaks[i] * rows);
+      for (let r = 0; r < rows; r++) {
+        const f = r / rows, on = r < lit || (r === pk - 1 && pk > 1);
+        c.fillStyle = on ? (f > 0.78 ? '#ff3a2a' : f > 0.5 ? '#ffd02a' : '#3aff5a') : '#18201a';
+        c.beginPath(); c.arc(ox + i * cell, oy - r * cell, rad, 0, Math.PI * 2); c.fill();
+      }
+    }
+  },
+  line(c, W, H, d) {
+    c.fillStyle = '#04060c'; c.fillRect(0, 0, W, H);
+    const n = Math.max(24, Math.floor(W / (6 * d))), bars = vzStep(n, 0.025), step = W / (n - 1);
+    const y = i => H - 2 * d - bars[i] * (H - 6 * d);
+    const path = () => { c.beginPath(); c.moveTo(0, y(0)); for (let i = 1; i < n; i++) { const xm = (i - 0.5) * step; c.quadraticCurveTo((i - 1) * step, y(i - 1), xm, (y(i - 1) + y(i)) / 2); } c.lineTo(W, y(n - 1)); };
+    const g = c.createLinearGradient(0, 0, W, 0);
+    [[0, '#ff3a3a'], [0.25, '#ffd23a'], [0.5, '#3aff8a'], [0.75, '#3ab4ff'], [1, '#c43aff']].forEach(([o, col]) => g.addColorStop(o, col));
+    path(); c.lineTo(W, H); c.lineTo(0, H); c.closePath(); c.globalAlpha = 0.25; c.fillStyle = g; c.fill(); c.globalAlpha = 1;
+    c.save(); c.shadowColor = '#ffffff'; c.shadowBlur = 6 * d; path(); c.strokeStyle = g; c.lineWidth = Math.max(1.5, 1.6 * d); c.stroke(); c.restore();
+  },
+  stars(c, W, H, d, fresh) {
+    const fx = VZ.fx, { lvl, bass } = vzLevel();
+    if (fresh || !fx.stars) { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); fx.stars = [...Array(260)].map(() => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random() })); }
+    c.fillStyle = 'rgba(0,0,8,0.35)'; c.fillRect(0, 0, W, H);
+    const cx = W / 2, cy = H / 2, sp = vzPlaying() ? 0.006 + bass * 0.045 + lvl * 0.01 : 0;
+    for (const s of fx.stars) {
+      s.z -= sp;
+      if (s.z <= 0.02) { s.x = Math.random() * 2 - 1; s.y = Math.random() * 2 - 1; s.z = 1; }
+      const px = cx + s.x / s.z * cx, py = cy + s.y / s.z * cy;
+      if (px < 0 || px > W || py < 0 || py > H) { s.z = 1; continue; }
+      const k = 1 - s.z, sz = Math.max(1, k * 3.4 * d);
+      c.fillStyle = `rgba(${200 + Math.round(55 * k)},${210 + Math.round(45 * k)},255,${0.5 + k * 0.5})`;
+      c.fillRect(px, py, sz, sz);
+    }
+  },
+  tunnel(c, W, H, d, fresh) {
+    const fx = VZ.fx, { lvl, bass } = vzLevel(), bars = VZ.bars;
+    if (fresh) { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
+    c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(0, 0, W, H);
+    fx.ph = (fx.ph || 0) + (vzPlaying() ? 0.012 + lvl * 0.05 : 0);
+    const cx = W / 2, cy = H / 2, R = Math.hypot(cx, cy), K = 14;
+    c.lineWidth = Math.max(1, (1 + bass * 3) * d);
+    for (let k = 0; k < K; k++) {
+      const f = ((k + fx.ph * 4) % K) / K, r = f * f * R;
+      if (r < 2) continue;
+      c.strokeStyle = `hsla(${Math.round(k * 26 + fx.ph * 90) % 360},90%,${55 + Math.round(lvl * 20)}%,${Math.min(1, f * 1.6)})`;
+      c.beginPath();
+      for (let a = 0; a <= 48; a++) {
+        const t = a / 48 * Math.PI * 2, wob = 1 + (bars[Math.floor((a % 48) / 48 * bars.length)] || 0) * 0.18 * f;
+        const x = cx + Math.cos(t) * r * wob * (W / H > 1 ? 1.25 : 1), y = cy + Math.sin(t) * r * wob;
+        a ? c.lineTo(x, y) : c.moveTo(x, y);
+      }
+      c.stroke();
+    }
+  },
+  ring(c, W, H, d, fresh) {
+    // the wave, bent into a circle
+    if (fresh) { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
+    c.fillStyle = 'rgba(2,0,10,0.28)'; c.fillRect(0, 0, W, H);
+    const n = 200, w = vzWave(n), cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.3, hue = (performance.now() / 30) % 360;
+    c.save(); c.shadowColor = `hsl(${hue},100%,60%)`; c.shadowBlur = 10 * d;
+    c.strokeStyle = `hsl(${hue},100%,70%)`; c.lineWidth = Math.max(1.5, 1.5 * d);
+    c.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const t = i / n * Math.PI * 2, r = R * (1 + w[i % n] * 0.55);
+      const x = cx + Math.cos(t) * r, y = cy + Math.sin(t) * r;
+      i ? c.lineTo(x, y) : c.moveTo(x, y);
+    }
+    c.stroke(); c.restore();
+  },
+  phase(c, W, H, d, fresh) {
+    // the wave against itself a moment later: a spinning knot that grows with the sound
+    if (fresh) { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
+    c.fillStyle = 'rgba(0,6,2,0.25)'; c.fillRect(0, 0, W, H);
+    const n = 512, w = vzWave(n), lag = 37, cx = W / 2, cy = H / 2, s = Math.min(W, H) * 0.46, rot = performance.now() / 4000;
+    const cs = Math.cos(rot), sn = Math.sin(rot);
+    c.save(); c.shadowColor = '#b6ff3a'; c.shadowBlur = 8 * d; c.strokeStyle = '#d8ff7a'; c.lineWidth = Math.max(1, 1.1 * d);
+    c.beginPath();
+    for (let i = 0; i + lag < n; i++) {
+      const a = w[i], b = w[i + lag], x = (a * cs - b * sn) * s, y = (a * sn + b * cs) * s;
+      i ? c.lineTo(cx + x * (W / H > 1 ? 1.3 : 1), cy + y) : c.moveTo(cx + x, cy + y);
+    }
+    c.stroke(); c.restore();
+  },
+  fountain(c, W, H, d, fresh) {
+    const fx = VZ.fx, bars = vzStep(32, 0.04);
+    if (fresh || !fx.ps) { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); fx.ps = []; }
+    c.fillStyle = 'rgba(0,0,0,0.22)'; c.fillRect(0, 0, W, H);
+    if (vzPlaying()) for (let b = 0; b < 32; b++) {
+      const v = bars[b]; if (v < 0.15 || Math.random() > v) continue;
+      fx.ps.push({ x: (b + Math.random()) / 32 * W, y: H, vx: (Math.random() - 0.5) * 1.2 * d, vy: -(2 + v * v * 9) * d * Math.sqrt(H / (116 * d)), hue: Math.round(b / 32 * 280), life: 1 });
+    }
+    if (fx.ps.length > 900) fx.ps.splice(0, fx.ps.length - 900);
+    const g = 0.12 * d * Math.sqrt(H / (116 * d)), sz = Math.max(1.5, 1.6 * d);
+    fx.ps = fx.ps.filter(p => {
+      p.x += p.vx; p.y += p.vy; p.vy += g; p.life -= 0.008;
+      if (p.y > H + 2 || p.life <= 0) return false;
+      c.fillStyle = `hsla(${p.hue},100%,62%,${p.life})`; c.fillRect(p.x, p.y, sz, sz);
+      return true;
+    });
+  },
+  plasma(c, W, H, d) {
+    // soft moving colour, drawn small and stretched: faster and brighter with the music
+    const fx = VZ.fx, { lvl, bass } = vzLevel();
+    const w = 96, h = Math.max(24, Math.round(96 * H / W));
+    if (!fx.off || fx.off.height !== h) { fx.off = document.createElement('canvas'); fx.off.width = w; fx.off.height = h; fx.img = fx.off.getContext('2d').createImageData(w, h); }
+    fx.t = (fx.t || 0) + (vzPlaying() ? 0.02 + lvl * 0.09 : 0.004);
+    const t = fx.t, px = fx.img.data, br = 0.3 + lvl * 0.7, k = 1 + bass * 1.5;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = Math.sin(x * 0.11 * k + t) + Math.sin(y * 0.15 - t * 1.3) + Math.sin((x + y) * 0.07 + t * 0.7) + Math.sin(Math.hypot(x - w / 2, y - h / 2) * 0.16 - t * 1.7);
+      const i = (y * w + x) * 4;
+      px[i] = (128 + 127 * Math.sin(v * Math.PI + t)) * br;
+      px[i + 1] = (128 + 127 * Math.sin(v * Math.PI + t + 2.1)) * br;
+      px[i + 2] = (128 + 127 * Math.sin(v * Math.PI + t + 4.2)) * br;
+      px[i + 3] = 255;
+    }
+    fx.off.getContext('2d').putImageData(fx.img, 0, 0);
+    c.imageSmoothingEnabled = true; c.drawImage(fx.off, 0, 0, W, H);
+  },
+};
+function vzDraw() {
+  const w = winEl('vz'); if (w.classList.contains('shaded')) return;
+  const cv = $('#vz-cv'), r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const W = Math.max(1, Math.round(r.width * d)), H = Math.max(1, Math.round(r.height * d));
+  let fresh = false;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; fresh = true; }
+  // a new look with every song (when asked)
+  const uri = S.track?.uri || '';
+  if (VZ.auto && VZ.lastUri != null && uri && uri !== VZ.lastUri) vzSet(vzRandom());
+  VZ.lastUri = uri;
+  const key = VZ_STYLES[VZ.style][0] + W + 'x' + H + (SKIN.on ? SKIN.name : '');
+  if (key !== VZ.key) { VZ.key = key; fresh = true; VZ.idle = false; }
+  // stopped and everything has fallen: drawn once, then left alone
+  const settled = !vzPlaying() && VZ.bars.every(b => b < 0.01) && VZ.peaks.every(p => p < 0.02);
+  if (settled && VZ.idle && !fresh) return;
+  VZ.idle = settled;
+  const c = cv.getContext('2d');
+  // (sizes in the looks are in the window's drawn pixels: screen pixels per drawn pixel)
+  const px = Math.max(1, d * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1));
+  VZ_DRAW[VZ_STYLES[VZ.style][0]](c, W, H, px, fresh);
+}
+const vzRandom = () => { let k; do k = Math.floor(Math.random() * VZ_STYLES.length); while (k === VZ.style && VZ_STYLES.length > 1); return k; };
+function vzSet(k) {
+  VZ.style = (k + VZ_STYLES.length) % VZ_STYLES.length; LS.set('vzStyle', VZ.style);
+  VZ.bars = []; VZ.peaks = []; VZ.key = ''; VZ.fx = {};
+  setPx($('#vz-name'), VZ_STYLES[VZ.style][1].toUpperCase());
+}
+function toggleVizWin(on = !isShown('vz')) {
+  showWin('vz', on);
+  if (!on) return;
+  const w = winEl('vz');
+  if (!wasMoved('vz')) placeFree(w); else fitOnScreen(w);
+}
+function setupVisualizer() {
+  setPx($('#vz-name'), VZ_STYLES[VZ.style][1].toUpperCase());
+  $('#vz-prev').onclick = () => vzSet(VZ.style - 1);
+  $('#vz-next').onclick = () => vzSet(VZ.style + 1);
+  $('#vz-rand').onclick = () => vzSet(vzRandom());
+  $('#vz-cv').onclick = () => vzSet(VZ.style + 1);
+  $('#vz-cv').addEventListener('contextmenu', e => openMenu(e, [
+    ...VZ_STYLES.map(([, name], i) => ({ label: name, check: i === VZ.style, fn: () => vzSet(i) })),
+    '-',
+    { label: 'New look with every song', check: VZ.auto, fn: () => { VZ.auto = !VZ.auto; LS.set('vzAuto', VZ.auto); } },
+    { label: 'Close', fn: () => toggleVizWin(false) },
+  ]));
+  // was open last time: opened again once the monitors are known
+  if (LS.get('shown', {}).vz) { winEl('vz').classList.add('hidden'); Promise.race([S.displaysReady, sleep(1500)]).then(() => toggleVizWin(true)); }
 }
 
 /* ------------------------------------------------------------------ equalizer
@@ -5167,8 +5924,10 @@ function setupClutter() {
 
 /* ------------------------------------------------------------------ drag to reorder
    Press on a song and drag up or down: a green line shows where it will land. Works in the
-   Soranix playlist window and in Spotify playlists you made (saved to Spotify). */
-function enableReorder(box, rowSel, { canDrag = () => true, selected = () => [], onDrop, scroller = box }) {
+   Soranix playlist window, in Spotify playlists you made and in your SoundCloud playlists (saved
+   there). native: the rows are draggable (library songs can also be dropped on other windows),
+   so the browser's own drag is followed instead of the mouse. */
+function enableReorder(box, rowSel, { canDrag = () => true, selected = () => [], onDrop, scroller = box, native = false }) {
   let st = null;
   // the green line lives on top of everything (lists get redrawn, so it can't live inside them)
   const line = document.createElement('div'); line.className = 'drop-line'; line.hidden = true;
@@ -5187,6 +5946,37 @@ function enableReorder(box, rowSel, { canDrag = () => true, selected = () => [],
     Object.assign(line.style, { left: sr.left + 'px', width: sr.width + 'px', top: y + 'px' });
     line.hidden = false;
   };
+  const finish = done => {
+    const sel = selected(); const picked = sel.includes(done.i) ? sel.slice() : [done.i];
+    picked.sort((a, b) => a - b);
+    // dropping right where it already is changes nothing
+    const first = picked[0], last = picked[picked.length - 1];
+    if (picked.length === last - first + 1 && done.gap >= first && done.gap <= last + 1) return;
+    onDrop(picked, done.gap);
+  };
+  if (native) {
+    let nd = null;
+    box.addEventListener('dragstart', e => {
+      const row = e.target.closest(rowSel);
+      nd = row && !e.shiftKey && !e.ctrlKey && canDrag() ? { i: +row.dataset.i, gap: null } : null;
+    });
+    scroller.addEventListener('dragover', e => {
+      if (!nd) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+      const sr = scroller.getBoundingClientRect();
+      if (e.clientY < sr.top + 24) scroller.scrollTop -= 12; else if (e.clientY > sr.bottom - 24) scroller.scrollTop += 12;
+      nd.gap = gapAt(e.clientY); showLine(nd.gap);
+    });
+    scroller.addEventListener('dragleave', e => { if (nd && !scroller.contains(e.relatedTarget)) { line.hidden = true; nd.gap = null; } });
+    scroller.addEventListener('drop', e => {
+      if (!nd) return;
+      e.preventDefault(); e.stopPropagation();
+      const done = nd; nd = null; line.hidden = true;
+      if (done.gap != null) finish(done);
+    });
+    addEventListener('dragend', () => { nd = null; line.hidden = true; });
+    return;
+  }
   box.addEventListener('pointerdown', e => {
     const row = e.target.closest(rowSel);
     if (!row || e.button !== 0 || e.shiftKey || e.ctrlKey || !canDrag()) return;
@@ -5204,13 +5994,8 @@ function enableReorder(box, rowSel, { canDrag = () => true, selected = () => [],
     if (!st) return;
     const done = st; st = null; line.hidden = true; document.body.classList.remove('dragging');
     if (!done.on || done.gap == null) return;
-    const sel = selected(); const picked = sel.includes(done.i) ? sel.slice() : [done.i];
-    picked.sort((a, b) => a - b);
-    // dropping right where it already is changes nothing
-    const first = picked[0], last = picked[picked.length - 1];
-    if (picked.length === last - first + 1 && done.gap >= first && done.gap <= last + 1) return;
     box.addEventListener('click', ev => ev.stopPropagation(), { capture: true, once: true }); // no click after a drag
-    onDrop(picked, done.gap);
+    finish(done);
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }
@@ -5240,10 +6025,12 @@ function setupReorder() {
     return p && S.me && (p.ownerId === S.me.id || p.collab) ? p : null;
   };
   enableReorder($('#grid tbody'), 'tr[data-i]', {
-    scroller: $('.tablewrap'),
-    canDrag: () => !!ownPl() && !L.view.filter && L.view.rows.every(r => r.pos != null),
+    scroller: $('.tablewrap'), native: true,
+    canDrag: () => L.view?.kind === 'track' && !L.view.filter &&
+      (YT.on ? !!scOpenOwn() && L.view.rows.every(r => r.id) : !!ownPl() && L.view.rows.every(r => r.pos != null)),
     selected: () => [...L.sel],
     onDrop: async (idx, gap) => {
+      if (YT.on) return scDropSongs(idx, gap);
       const p = ownPl(), v = L.view; if (!p) return;
       // Spotify moves one continuous run of songs at a time
       const run = idx.every((x, k) => k === 0 || x === idx[k - 1] + 1) ? idx : [idx[0]];
