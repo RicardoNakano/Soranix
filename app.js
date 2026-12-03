@@ -2140,7 +2140,7 @@ function settingsItems() {
     { label: 'Hardware acceleration: ' + (!GPUS ? '?' : GPUS.active ? 'on' : 'off') + (GPUS && GPUS.next !== GPUS.active ? ' (changes at restart)' : ''), disabled: !window.desktop?.gpu, sub: gpuItems },
     '-',
     { label: 'Minimize to tray (icon next to the clock)', check: !!TRAYS?.tray, disabled: !window.desktop?.tray, fn: () => setTray({ tray: !TRAYS?.tray }) },
-    { label: 'Open Soranix when Windows starts' + (TRAYS?.tray ? ' (waits in the tray)' : ''), check: !!TRAYS?.startup, disabled: !window.desktop?.tray, fn: () => setTray({ startup: !TRAYS?.startup }) },
+    { label: 'Open Soranix when ' + OS_NAME + ' starts' + (TRAYS?.tray ? ' (waits in the tray)' : ''), check: !!TRAYS?.startup, disabled: !window.desktop?.tray, fn: () => setTray({ startup: !TRAYS?.startup }) },
     { label: 'Links (play Spotify, YouTube Music and SoundCloud links)', sub: linkItems },
     { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
@@ -5920,11 +5920,12 @@ function toggleMute() {
 /* Ctrl+P: the Settings menu, opened at the main window's options button */
 /* Settings > Minimize to tray / Open when Windows starts (kept by the desktop app) */
 let TRAYS = null;
+const OS_NAME = { darwin: 'your Mac', linux: 'your computer' }[window.desktop?.platform] || 'Windows';
 window.desktop?.tray?.().then(r => { TRAYS = r; }).catch(() => {});
 async function setTray(change) {
   try { TRAYS = await window.desktop.tray(change); } catch (e) { return showMsg('COULD NOT CHANGE IT: ' + e.message.toUpperCase(), 3000); }
   if ('tray' in change) showMsg(TRAYS.tray ? 'MINIMIZE GOES TO THE TRAY' : 'MINIMIZE GOES TO THE TASKBAR', 2500);
-  if ('startup' in change) showMsg(TRAYS.startup ? 'SORANIX OPENS WHEN WINDOWS STARTS' : 'SORANIX NO LONGER OPENS WITH WINDOWS', 2500);
+  if ('startup' in change) showMsg(TRAYS.startup ? `SORANIX OPENS WHEN ${OS_NAME.toUpperCase()} STARTS` : `SORANIX NO LONGER OPENS WITH ${OS_NAME.toUpperCase()}`, 2500);
 }
 function openSettingsMenu() {
   const o = $('[data-cl="o"]') || $('#w-main');

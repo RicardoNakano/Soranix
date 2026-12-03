@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('desktop', {
   // Monitors' work areas and full bounds in page coordinates.
   getDisplays: () => ipcRenderer.invoke('get-displays'),
   onDisplays: cb => ipcRenderer.on('displays', (_e, d) => cb(d)),
+  platform: process.platform,
   canSpanDisplays: process.platform !== 'darwin',
   onFullscreenExit: cb => ipcRenderer.on('fullscreen-exit', () => cb()),
   // where the player (main + EQ + playlist) is, in page coordinates

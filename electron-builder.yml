@@ -18,22 +18,17 @@ directories:
   output: dist
   buildResources: icons
 files:
-  - main.js
-  - preload.js
+  # every script next to main.js (new ones are added often), except the Windows build script
+  - "*.js"
+  - "!build.js"
   - index.html
-  - app.js
-  - ytm.js
-  - ytm-bridge.js
-  - ytm-preload.js
-  - eq-frame.js
-  - spw-preload.js
-  - skin.js
-  - versions.js
   - style.css
   - manifest.json
   - package.json
   - icons/*.png
   - vendor/**
+  # Mac: notices when someone talks (built from helpers/voice.swift by the workflow)
+  - helpers/voice-mac
   - "!node_modules/**"
 
 # macOS: castLabs VMP signature, which has to come before the Mac code signature
@@ -49,6 +44,9 @@ mac:
   identity: "-"
   hardenedRuntime: false
   gatekeeperAssess: false
+  protocols:
+    name: Spotify links
+    schemes: [spotify]
   extendInfo:
     NSAudioCaptureUsageDescription: Soranix's MilkDrop visualizer listens to the music your Mac is playing.
     NSScreenCaptureUsageDescription: Soranix's MilkDrop visualizer captures your Mac's sound (no picture is kept).
@@ -64,6 +62,18 @@ linux:
   executableArgs: ["--ozone-platform=x11"]
   synopsis: Classic-style desktop player for your Spotify account
   maintainer: Soranix
+  # the icon's right-click menu (like the buttons under the taskbar preview on Windows)
+  desktop:
+    desktopActions:
+      PlayPause:
+        Name: Play / Pause
+        Exec: soranix --ozone-platform=x11 --cmd=toggle
+      Next:
+        Name: Next
+        Exec: soranix --ozone-platform=x11 --cmd=next
+      Previous:
+        Name: Previous
+        Exec: soranix --ozone-platform=x11 --cmd=prev
   target:
     - target: AppImage
       arch: [x64]

@@ -56,32 +56,71 @@ jobs:
           python -m pip install --upgrade castlabs-evs
           python -m castlabs_evs.account -n reauth
 
+      - name: Voice helper (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          for a in arm64 x86_64; do swiftc -O -target $a-apple-macos14.4 helpers/voice.swift -o voice-$a; done
+          lipo -create voice-arm64 voice-x86_64 -output helpers/voice-mac
+          sleep 3 | helpers/voice-mac
+
       - name: Build
         run: npx --yes electron-builder@26.18.0 ${{ matrix.target }} --publish never
         env:
           PYTHON: python
 
-      - name: Smoke test (starts, stays up for 25 s, no start-up error)
-        shell: bash
+      # starts the packages people download and checks that the player really shows up
+      - name: Test on Linux (.deb, then AppImage)
+        if: runner.os == 'Linux'
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            BIN="dist/mac-arm64/Soranix.app/Contents/MacOS/Soranix"; RUN=""
-          else
-            BIN="dist/linux-unpacked/soranix"; RUN="xvfb-run -a"
-            ARGS="--no-sandbox --ozone-platform=x11"
-          fi
-          $RUN "$BIN" $ARGS > run.log 2>&1 &
-          sleep 25
-          if pgrep -f "$BIN" > /dev/null; then echo "Soranix is running"; ALIVE=1; else echo "::error::Soranix exited early"; ALIVE=0; fi
-          echo "----- app output"; cat run.log
-          for f in ~/.config/Soranix/soranix.log ~/.config/soranix/soranix.log "$HOME/Library/Application Support/Soranix/soranix.log" "$HOME/Library/Application Support/soranix/soranix.log"; do
-            [ -f "$f" ] && { echo "----- page log: $f"; cat "$f"; }
-          done
-          pkill -f "$BIN" || true
-          # a file missing from the package stops main.js's start-up half-way (the player page
-          # never loads) while the app keeps running, so "still up" alone doesn't catch it
-          if grep -q -E "UnhandledPromiseRejection|ENOENT.*[Rr]esources/app/" run.log; then echo "::error::Soranix's start-up failed (see the app output above)"; ALIVE=0; fi
-          [ "$ALIVE" = 1 ]
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq imagemagick pulseaudio pulseaudio-utils xclip xdg-utils ./dist/*.deb
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=test
+          pactl set-default-sink test
+          cat /usr/share/applications/soranix.desktop
+          chmod +x dist/*.AppImage
+          xvfb-run -a -s '-screen 0 1600x900x24' node scripts/smoke-test.js deb soranix --ozone-platform=x11
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a -s '-screen 0 1600x900x24' node scripts/smoke-test.js appimage ./dist/*.AppImage --no-sandbox --ozone-platform=x11
+          # the updater's install step, with both packages
+          cp dist/*.AppImage old.AppImage
+          node scripts/update-test.js dist/*.AppImage old.AppImage
+          sudo apt-get install -y -qq pkexec || sudo apt-get install -y -qq policykit-1
+          sudo apt-get remove -y -qq soranix
+          sudo mkdir -p /opt/Soranix && sudo cp /bin/true /opt/Soranix/soranix
+          sudo "$(which node)" scripts/update-test.js dist/*.deb /opt/Soranix/soranix
+
+      - name: Test on Mac
+        timeout-minutes: 8
+        if: runner.os == 'macOS'
+        run: |
+          # a virtual sound card, since this machine has no speakers
+          brew install --quiet blackhole-2ch switchaudio-osx || true
+          sudo killall coreaudiod || true
+          sleep 5
+          SwitchAudioSource -a || true
+          SwitchAudioSource -t output -s "BlackHole 2ch" || true
+          # the voice helper, with a stand-in for Discord that plays a tone (macOS may refuse to share it here)
+          node -e "require('./scripts/feature-test.js').tone('voice.wav')"
+          mkdir -p Fake.app/Contents/MacOS
+          plutil -create xml1 Fake.app/Contents/Info.plist
+          plutil -insert CFBundleIdentifier -string com.hnc.Discord Fake.app/Contents/Info.plist
+          plutil -insert CFBundleExecutable -string Discord Fake.app/Contents/Info.plist
+          echo 'import AppKit; let s = NSSound(contentsOfFile: CommandLine.arguments[1], byReference: true)!; s.play(); RunLoop.main.run(until: Date() + 12)' > fake.swift
+          swiftc fake.swift -o Fake.app/Contents/MacOS/Discord
+          Fake.app/Contents/MacOS/Discord "$PWD/voice.wav" &
+          (sleep 8 | helpers/voice-mac | head -3) || true
+          node scripts/smoke-test.js mac dist/mac-arm64/Soranix.app/Contents/MacOS/Soranix --disable-audio-output
+          # the updater's install step
+          mkdir apps && ditto dist/mac-arm64/Soranix.app apps/Soranix.app
+          node scripts/update-test.js dist/*-arm64.dmg apps/Soranix.app/Contents/MacOS/Soranix
+          codesign --verify --deep apps/Soranix.app
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-${{ matrix.name }}
+          path: smoke-*
+          if-no-files-found: ignore
 
       - name: Note about Mac playback
         if: runner.os == 'macOS' && env.EVS_ACCOUNT_NAME == ''
@@ -105,6 +144,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: out
+          pattern: Soranix-*
           merge-multiple: true
 
       # The release for this version (made by publish.ps1 with the Windows MSI) gets the Mac and

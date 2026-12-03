@@ -68,11 +68,15 @@ Download the `.msi` and run it.
   ```
 - On Wayland desktops Soranix runs through XWayland, because its see-through windows need X11.
 
-### Not on Mac and Linux yet
+### What differs on Mac and Linux
 
-- Balance
-- Automatic updates (download new versions from the Releases page)
-- Taskbar preview buttons
+Apart from what's noted above, they have the same features as the Windows version. A few things work a little differently:
+
+- **Updates:** Soranix tells you about a new version and installs it when you agree. The `.deb` asks for your password.
+- **Lower music while someone talks:** on Mac it needs macOS 14.4 or newer, which asks for permission the first time.
+- **Copied music links:** on Mac this is off until you turn it on in Settings > Links.
+- **Player buttons:** right-click the Soranix icon in the Dock (Mac) or the taskbar (Linux), instead of the buttons under the Windows taskbar preview.
+- **Global hotkeys:** on Linux with Wayland, the desktop may keep them from working in other apps.
 
 Media keys and the system's now-playing controls work on all three.
 
@@ -242,6 +246,8 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 | `installer/` | WiX installer definition and build script |
 | `electron-builder.yml`, `scripts/vmp-sign.js` | Mac and Linux packaging, and castLabs signing for Mac |
 | `.github/workflows/build-mac-linux.yml` | The GitHub Actions build for Mac and Linux |
+| `mac-linux.js`, `helpers/voice.swift` | Mac and Linux versions of what the Windows helpers do |
+| `scripts/smoke-test.js`, `scripts/feature-test.js` | Start the Mac and Linux builds on GitHub and try their features |
 | `icons/` | App icons and the scripts that make them |
 
 ## Credits

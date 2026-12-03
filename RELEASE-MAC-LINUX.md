@@ -1,4 +1,4 @@
-Unofficial Mac and Linux builds of Soranix (the classic-style desktop player for Spotify Premium). Built automatically by GitHub Actions. **Test builds:** they start, but haven't been tried on a real Mac or Linux PC yet.
+Unofficial Mac and Linux builds of Soranix (the classic-style desktop player for Spotify Premium). Built automatically by GitHub Actions. **Test builds:** they're tested automatically, but haven't been tried on a real Mac or Linux PC yet.
 
 ## Downloads
 
@@ -24,8 +24,12 @@ Unofficial Mac and Linux builds of Soranix (the classic-style desktop player for
 - AppImage: `chmod +x Soranix-*.AppImage` and run it. On Ubuntu 24.04+ it may only start with `--no-sandbox`.
 - On Wayland desktops it runs through XWayland, because the see-through windows need X11.
 
-## Not on Mac / Linux (yet)
+## What differs on Mac and Linux
 
-- Balance slider (uses a Windows-only helper)
-- Automatic updates (they install the Windows MSI). Download new builds here.
-- Taskbar preview buttons. Media keys and the system's now-playing controls still work.
+Apart from what's noted above, they have the same features as the Windows version. A few things work a little differently:
+
+- **Updates:** Soranix tells you about a new version and installs it when you agree. The `.deb` asks for your password.
+- **Lower music while someone talks:** on Mac it needs macOS 14.4 or newer, which asks for permission the first time.
+- **Copied music links:** on Mac this is off until you turn it on in Settings > Links.
+- **Player buttons:** right-click the Soranix icon in the Dock (Mac) or the taskbar (Linux), instead of the buttons under the Windows taskbar preview.
+- **Global hotkeys:** on Linux with Wayland, the desktop may keep them from working in other apps.

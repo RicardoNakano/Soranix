@@ -42,6 +42,8 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
+// what starts Soranix again (an AppImage runs from a temporary folder that's gone once it closes)
+const APP_EXE = process.env.APPIMAGE || process.execPath;
 const ICON = path.join(ROOT, 'icons', IS_WIN ? 'soranix.ico' : 'icon-512.png');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -128,6 +130,9 @@ async function gpuJudge() {
   const devs = (info?.gpuDevice || []).filter(d => d.vendorId);
   const real = devs.filter(d => d.vendorId !== 0x1414);   // (0x1414: Microsoft's stand-in when there's no driver)
   const d = real[0];
+  // (Mac and Linux number their drivers differently, and Chromium copes there by itself when there's
+  // no graphics card: only the crash rule below applies)
+  if (!IS_WIN) return { off: false, reason: '', name: d?.deviceString || info?.auxAttributes?.glRenderer || 'your graphics card', gpu: process.platform + (d ? `:${d.vendorId}:${d.deviceId}:${d.driverVersion}` : '') };
   const name = d ? (d.deviceString || `graphics ${d.vendorId.toString(16)}:${d.deviceId.toString(16)}`) : 'Microsoft Basic Display Adapter';
   let reason = '';
   if (!d) reason = 'no graphics driver is installed';
@@ -148,7 +153,7 @@ async function gpuStartCheck() {
   else saveGpu();
   if (GPU.mode === 'auto' && gpuWantOff() !== GPU_OFF_NOW && !app.commandLine.hasSwitch('disable-gpu') && !process.argv.includes('--gpu-checked')) {
     console.log('[gpu] automatic:', GPU.auto.off ? 'off (' + GPU.auto.reason + ')' : 'on', '- restarting');
-    app.relaunch({ args: process.argv.slice(1).concat('--gpu-checked') });
+    app.relaunch({ execPath: APP_EXE, args: process.argv.slice(1).concat('--gpu-checked') });
     app.exit(0);
     return false;
   }
@@ -176,7 +181,7 @@ app.on('child-process-gone', (_e, d) => {
 ipcMain.handle('gpu', (_e, fn, arg) => {
   if (fn === 'set' && ['auto', 'on', 'off'].includes(arg)) { GPU.mode = arg; saveGpu(); }
   if (fn === 'restart') {
-    app.relaunch({ args: process.argv.slice(1).filter(a => a !== '--gpu-checked') });
+    app.relaunch({ execPath: APP_EXE, args: process.argv.slice(1).filter(a => a !== '--gpu-checked') });
     app.quit(); setTimeout(() => app.exit(0), 3000);
     return true;
   }
@@ -193,6 +198,9 @@ app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess
 // macOS 13+: let MilkDrop / the visualizer hear what the Mac is playing (asks for Screen Recording permission)
 if (IS_MAC) app.commandLine.appendSwitch('enable-features', 'MacLoopbackAudioForScreenShare,MacSckSystemAudioLoopbackOverride');
 
+// Linux: the same through PulseAudio / PipeWire
+if (IS_LINUX) app.commandLine.appendSwitch('enable-features', 'PulseaudioLoopbackForScreenShare');
+
 // Linux: the see-through, click-through layer needs X11 window shapes. Under Wayland,
 // start again through XWayland (the .deb launcher already passes this switch).
 if (IS_LINUX && !app.commandLine.hasSwitch('ozone-platform') && process.env.XDG_SESSION_TYPE === 'wayland') {
@@ -204,6 +212,8 @@ if (IS_LINUX && !app.commandLine.hasSwitch('ozone-platform') && process.env.XDG_
 // then; while a preview can be on screen (mouse over the taskbar, Alt or the Windows key held)
 // it is refreshed about 15 times a second, so the preview looks live.
 const PREVIEW = { until: 0, keys: false };
+// what Windows does with helpers and the registry, done the Mac / Linux way
+const PORTED = IS_WIN ? null : require('./mac-linux.js');
 let win = null;   // the see-through layer that draws every Soranix window
 let host = null;  // small player-sized window: the one the taskbar and Alt-Tab show
 if (IS_WIN) app.setAppUserModelId('Soranix');
@@ -233,7 +243,10 @@ function hideToTray() {
 // a "Play in Soranix?" notification clicked later in the notification center: Windows starts
 // Soranix again (with nothing to say which link), so the link of the last notification plays
 let noteLink = null;
+const CMD = argv => (argv.map(a => /^--cmd=(toggle|next|prev)$/.exec(a)).find(Boolean) || [])[1];
 app.on('second-instance', (_e, argv) => {
+  // Linux: Play / Pause, Next, Previous in the icon's right-click menu (electron-builder.yml)
+  if (CMD(argv) && win && !win.isDestroyed()) return win.webContents.send('thumb-cmd', CMD(argv));
   showPlayer();
   if (!win || win.isDestroyed()) return;
   let l = linkArg(argv);
@@ -243,7 +256,12 @@ app.on('second-instance', (_e, argv) => {
 });
 app.on('window-all-closed', () => app.quit());
 // macOS: clicking the Dock icon brings the player back
-app.on('activate', () => { if (host && host.isMinimized()) host.restore(); if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  const l = linkArg([url]); if (!l) return;
+  if (win && !win.isDestroyed()) { showPlayer(); win.webContents.send('link-event', { type: 'open', text: l }); } else startLink = l;
+});
+app.on('activate', () => { if (host && !host.isDestroyed() && !host.isVisible()) return showPlayer(); if (host && host.isMinimized()) host.restore(); if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
 
 app.whenReady().then(async () => {
   if (!(await gpuStartCheck())) return;   // (Automatic changed its mind: restarting)
@@ -271,8 +289,8 @@ app.whenReady().then(async () => {
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     if (!String(request.securityOrigin || request.frame?.url || '').startsWith(ORIGIN)) return callback({});
     desktopCapturer.getSources({ types: ['screen'] })
-      .then(sources => callback(sources[0] ? { video: sources[0], audio: 'loopback' } : {}))
-      .catch(() => callback({}));
+      .then(sources => (sources[0] ? { video: sources[0], audio: 'loopback' } : {}), () => ({}))
+      .then(answer => { try { callback(answer); } catch {} });   // (it throws when the system refuses)
   });
   try { await components.whenReady(); } catch (e) { console.error('Widevine component:', e); }
   try { await startServer(); }
@@ -368,6 +386,9 @@ app.whenReady().then(async () => {
   };
   const send = cmd => () => { if (win && !win.isDestroyed()) win.webContents.send('thumb-cmd', cmd); };
   function setThumbar() {
+    if (IS_MAC) return app.dock?.setMenu(Menu.buildFromTemplate([
+      { label: 'Play / Pause', click: send('toggle') }, { label: 'Next', click: send('next') }, { label: 'Previous', click: send('prev') },
+    ]));
     if (!host || host.isDestroyed() || process.platform !== 'win32') return;
     const i = getIcons();
     host.setThumbarButtons([
@@ -451,14 +472,18 @@ app.whenReady().then(async () => {
   // The player page can't reach the other sites' frames and windows itself, so it goes through here.
   const EQ_CODE = fs.readFileSync(path.join(ROOT, 'eq-frame.js'), 'utf8');
   const EQ_WHERE = /^(https:\/\/sdk\.scdn\.co\/|https:\/\/music\.youtube\.com\/|http:\/\/127\.0\.0\.1:8888\/)/;
-  let eqWant = null;
+  let eqWant = null, mixWant = '';
   const eqInto = frame => {
     if (!frame || !EQ_WHERE.test(frame.url)) return;
-    frame.executeJavaScript(EQ_CODE + (eqWant ? `;window.__sxEq.set(${JSON.stringify(eqWant)})` : '')).catch(() => {});
+    frame.executeJavaScript(EQ_CODE + (eqWant ? `;window.__sxEq.set(${JSON.stringify(eqWant)})` : '') + (mixWant ? `;window.__sxEq.setMix(${mixWant})` : '')).catch(() => {});
   };
   const eqFrames = () => [win, ytm].filter(w => w && !w.isDestroyed()).flatMap(w => w.webContents.mainFrame.framesInSubtree);
   const eqWatch = wc => wc.on('did-frame-finish-load', (_e, _isMain, pid, rid) => { try { eqInto(webFrameMain.fromId(pid, rid)); } catch {} });
   eqWatch(win.webContents);
+  PORTED?.onMix((l, r, seconds) => {
+    mixWant = [l, r, seconds].join();
+    for (const f of eqFrames()) if (EQ_WHERE.test(f.url)) f.executeJavaScript(`window.__sxEq?.setMix(${mixWant})`).catch(() => {});
+  });
   ipcMain.handle('eq', (_e, s) => {
     eqWant = { on: !!s?.on, pre: Math.max(-12, Math.min(12, +s?.pre || 0)), bands: Array.from({ length: 10 }, (_, i) => Math.max(-12, Math.min(12, +s?.bands?.[i] || 0))) };
     for (const f of eqFrames()) eqInto(f);
@@ -621,17 +646,21 @@ app.whenReady().then(async () => {
   ipcMain.on('duck', (_e, v) => {
     const n = Math.max(0, Math.min(100, Math.round(+v || 0)));
     try { balancer?.stdin.write(`duck ${n}\n`); } catch {}
+    PORTED?.setDuck(n);
   });
   ipcMain.on('balance', (_e, v) => {
     const n = Math.max(-100, Math.min(100, Math.round(+v || 0)));
     try { balancer?.stdin.write(`pan ${n}\n`); } catch {}
+    PORTED?.balance(n);
   });
   app.on('before-quit', () => { try { balancer?.kill(); } catch {} });
 
   // ---- the tray icon (Settings > Minimize to tray): click = show / hide; right-click = a small menu
   function trayMake() {
-    if (tray || IS_MAC) return;
-    tray = new Tray(ICON);
+    if (tray) return;
+    const { nativeImage } = require('electron');
+    const small = () => nativeImage.createFromPath(path.join(ROOT, 'icons', 'icon-64.png')).resize({ width: 36, height: 36, quality: 'best' }).toPNG();
+    tray = new Tray(IS_WIN ? ICON : IS_MAC ? nativeImage.createFromBuffer(small(), { scaleFactor: 2 }) : path.join(ROOT, 'icons', 'icon-32.png'));
     tray.setToolTip('Soranix');
     const cmd = c => () => { if (win && !win.isDestroyed()) win.webContents.send('thumb-cmd', c); };
     tray.setContextMenu(Menu.buildFromTemplate([
@@ -643,24 +672,26 @@ app.whenReady().then(async () => {
       { type: 'separator' },
       { label: 'Quit Soranix', click: () => quitApp() },
     ]));
-    tray.on('click', () => { if (host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) hideToTray(); else showPlayer(); });
+    if (!IS_MAC) tray.on('click', () => { if (host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) hideToTray(); else showPlayer(); });
   }
   const trayDrop = () => { try { tray?.destroy(); } catch {} tray = null; };
   if (TRAY.tray) trayMake();
   // Open when Windows starts: Windows' own list of apps to start at sign-in (Task Manager >
   // Startup apps shows it too); started that way Soranix waits in the tray if that's on
+  // (Linux: a file in ~/.config/autostart, mac-linux.js)
+  const setLogin = on => (IS_LINUX ? PORTED.setLogin(on) : app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() }));
+  const loginOn = () => (IS_LINUX ? PORTED.loginOn() : !!app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin);
   const loginArgs = () => (app.isPackaged ? ['--tray'] : [ROOT, '--tray']);
   ipcMain.handle('tray', (_e, change) => {
     if (change && typeof change === 'object') {
       if ('tray' in change) { TRAY.tray = !!change.tray; if (TRAY.tray) trayMake(); else { trayDrop(); showPlayer(); } }
       if ('startup' in change) {
         TRAY.startup = !!change.startup;
-        app.setLoginItemSettings({ openAtLogin: TRAY.startup, path: process.execPath, args: loginArgs() });
+        setLogin(TRAY.startup);
       }
       try { fs.writeFileSync(TRAY_FILE(), JSON.stringify(TRAY)); } catch {}
     }
-    const li = app.getLoginItemSettings({ path: process.execPath, args: loginArgs() });
-    return { tray: TRAY.tray, startup: !!li.openAtLogin, dev: !app.isPackaged };
+    return { tray: TRAY.tray, startup: loginOn(), dev: !app.isPackaged };
   });
   app.on('before-quit', trayDrop);
 
@@ -1392,7 +1423,8 @@ app.whenReady().then(async () => {
   app.on('will-quit', clipStop);
   ipcMain.handle('link-watch', (_e, on) => {
     clipStop();
-    if (!on || !IS_WIN) return false;
+    if (PORTED) return PORTED.linkWatch(on, text => { if (win && !win.isDestroyed()) win.webContents.send('link-event', { type: 'copied', text }); });
+    if (!on) return false;
     const exe = path.join(ROOT, 'helpers', 'clip.exe');
     if (!fs.existsSync(exe)) return false;
     clipProc = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -1431,7 +1463,7 @@ app.whenReady().then(async () => {
   const spCmdNow = async () => { const o = await reg(['query', SP_CMD, '/ve']); return o ? (o.match(/REG_(?:EXPAND_)?SZ\s+(.*)/) || [])[1]?.trim() || '' : ''; };
   const spMine = () => `"${process.execPath}"${app.isPackaged ? '' : ` "${ROOT}"`} "%1"`;
   ipcMain.handle('spotify-links', async (_e, on) => {
-    if (!IS_WIN) return { on: false, error: 'Windows only' };
+    if (PORTED) return PORTED.spotifyLinks(!!on);
     const now = await spCmdNow(), mine = spMine();
     if (on) {
       if (now !== mine) {
@@ -1628,18 +1660,17 @@ app.whenReady().then(async () => {
   ipcMain.handle('update-progress', () => UPD.dl || null);
   async function checkForUpdate(manual = false) {
     if (UPD.busy) return;
-    // the self-updater installs MSI packages, so it only runs on Windows
-    if (!IS_WIN) { if (manual) say({ state: 'error', message: 'automatic updates are Windows-only; get new Mac / Linux builds from GitHub releases' }); return; }
     try {
       const rel = await ghJson(`https://api.github.com/repos/${REPO}/releases/latest`);
       const version = String(rel.tag_name || '').replace(/^v/, '');
-      const msi = (rel.assets || []).find(a => /\.msi$/i.test(a.name));
-      const sum = (rel.assets || []).find(a => /\.msi\.sha256$/i.test(a.name));
+      // Windows: the MSI and its .sha256 file; Mac and Linux: this system's package and the SHA-256 GitHub keeps of it
+      const msi = PORTED ? PORTED.pickAsset(rel.assets) : (rel.assets || []).find(a => /\.msi$/i.test(a.name));
+      const sum = PORTED ? msi : (rel.assets || []).find(a => /\.msi\.sha256$/i.test(a.name));
       if (!isNewer(version, app.getVersion()) || !msi || !sum || !fromRepo(msi.browser_download_url) || !fromRepo(sum.browser_download_url)) {
         if (manual) say({ state: 'none', version: app.getVersion() });
         return;
       }
-      UPD.latest = { version, name: msi.name, size: msi.size, msiUrl: msi.browser_download_url, sumUrl: sum.browser_download_url };
+      UPD.latest = { version, name: msi.name, size: msi.size, msiUrl: msi.browser_download_url, sumUrl: sum.browser_download_url, sha: PORTED ? msi.digest.slice(7) : '' };
       say({ state: 'available', manual, version, current: app.getVersion(), sizeMB: Math.round(msi.size / 1048576), notes: String(rel.body || '') });
     } catch (e) {
       console.log('[update] check failed:', e.message);
@@ -1650,11 +1681,11 @@ app.whenReady().then(async () => {
     const u = UPD.latest; if (!u || UPD.busy) return;
     UPD.busy = true;
     try {
-      const dir = path.join(app.getPath('temp'), 'Soranix-update');
+      const dir = path.join(app.getPath(PORTED ? 'userData' : 'temp'), 'Soranix-update');
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, u.name.replace(/[^\w.-]/g, '_'));
       // the fingerprint published next to the MSI
-      const expect = (await ghText(u.sumUrl)).trim().split(/\s+/)[0].toLowerCase();
+      const expect = (u.sha || await ghText(u.sumUrl)).trim().split(/\s+/)[0].toLowerCase();
       if (!/^[0-9a-f]{64}$/.test(expect)) throw new Error('the release has no valid fingerprint');
       // download, hashing as it arrives
       const r = await fetch(u.msiUrl, { headers: { 'User-Agent': 'Soranix-Updater' } });
@@ -1672,6 +1703,11 @@ app.whenReady().then(async () => {
       if (hash.digest('hex') !== expect) { fs.rmSync(file, { force: true }); throw new Error('the download did not match its fingerprint, so it was not installed'); }
       UPD.dl = null;
       say({ state: 'installing', version: u.version });
+      if (PORTED) {
+        await PORTED.install(file);
+        app.relaunch({ execPath: APP_EXE, args: process.argv.slice(1).filter(a => a !== '--gpu-checked') });
+        return quitApp();
+      }
       // after Soranix has closed: install quietly (progress bar only), then start the new version
       const exe = installedExe();
       const cmd = `ping -n 4 127.0.0.1 >nul & msiexec /i "${file}" /passive /norestart /l*v "${path.join(dir, 'install.log')}" & start "" "${exe}"`;
@@ -1683,7 +1719,7 @@ app.whenReady().then(async () => {
       say({ state: 'error', message: e.message });
     }
   }
-  if (app.isPackaged && IS_WIN) {
+  if (app.isPackaged) {
     setTimeout(() => checkForUpdate(false), 20000);
     setInterval(() => checkForUpdate(false), 12 * 3600000);
   }

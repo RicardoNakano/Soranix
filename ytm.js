@@ -1282,7 +1282,8 @@ async function linkResume() {
   if (l) setTimeout(() => playLink(l), 300);
 }
 // Settings > Links
-const linkCopyOn = () => LS.get('linkCopy', true);
+// (Mac: off until you turn it on, since macOS can ask each time an app looks at what you copied)
+const linkCopyOn = () => LS.get('linkCopy', window.desktop?.platform !== 'darwin');
 function setLinkCopy(on) {
   LS.set('linkCopy', on); window.desktop?.linkWatch?.(on);
   showMsg(on ? 'COPIED MUSIC LINKS: ASK TO PLAY' : 'COPIED MUSIC LINKS: IGNORED', 2500);
