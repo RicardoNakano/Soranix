@@ -3,17 +3,21 @@
 **A classic-style desktop music player for Spotify Premium, YouTube Music and SoundCloud on Windows, now also on Linux (test build).**
 Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synced lyrics, playlists that mix songs from all three services, a Discord "Listening to" activity, Last.fm scrobbling, and a design built around one goal: use as few Spotify requests as possible, so you don't hit Spotify's cooldowns.
 
-**Spotify mode** (green):
+**Spotify mode** (green), with the default skin: player, equalizer, playlist, library, Now Playing and the new Visualizer window:
 
-![Soranix in Spotify mode: the player, Up Next, queue, library, playlist editor, Now Playing with lyrics and the MilkDrop visualizer](docs/screenshots/spotify.webp)
+![Soranix in Spotify mode: the player, equalizer, playlist editor, library with a search, Now Playing and the Visualizer window](docs/screenshots/spotify.png)
 
 **YouTube Music mode** (red):
 
-![Soranix in YouTube Music mode: the same windows in red, with a YouTube Music search open in the library](docs/screenshots/youtube-music.webp)
+![Soranix in YouTube Music mode: the same windows in red, with a YouTube Music search open in the library](docs/screenshots/youtube-music.png)
 
 **SoundCloud mode** (orange):
 
-<p align="center"><img src="docs/screenshots/soundcloud-player.png" alt="The Soranix player in SoundCloud orange, playing a SoundCloud song" width="440"> <img src="docs/screenshots/soundcloud-discover.png" alt="SoundCloud's Discover sections as a grid of covers in the Soranix library" width="430"></p>
+![Soranix in SoundCloud mode: the same windows in orange, with a SoundCloud search open in the library](docs/screenshots/soundcloud.png)
+
+**Classic skins:** load any Winamp `.wsz` skin and every window wears it (here: Winamp5 Classified).
+
+![Soranix wearing a classic Winamp skin](docs/screenshots/skin.png)
 
 **Mixed playlist:** Spotify songs in green, YouTube Music songs in red, one after the other.
 
@@ -109,17 +113,43 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 - Sizes: Normal, Medium, Large, or any size: drag the grip in the player's bottom-right corner (it snaps to the sharp sizes when you let go close to one; your own size shows as **Size > Custom**). Optional **Always on top**.
 - **Mouse wheel** over the player changes the volume (over the balance slider: the balance).
 - Clicks pass through empty space to the apps behind it.
+- Windows always open where you can see them: one that would open off-screen or between two monitors opens in the middle of the player's screen.
+- Long menus (lots of playlists) scroll by themselves when you hover near their top or bottom edge, or with the mouse wheel.
+- **Mini mode**: just the player bar, out of the way.
+
+<p align="center"><img src="docs/screenshots/mini-mode.png" alt="Soranix in mini mode" width="440"></p>
+
+**Skins and equalizer**
+- Classic Winamp skins (`.wsz`): drop one in or pick it from the skin menu. The player, equalizer, playlist, library and every other window follow it. **Default skin** goes back.
+- A 10-band **equalizer** with presets (Classical, Club, Dance, Full Bass and more), in its own window.
+
+**Visualizer window (new)**
+- A separate, resizable window with **17 looks**: Fire, Silver, Mirror, Scope, Waterfall, Circle, Classic, Rainbow, Neon, LEDs, Line, Starfield, Tunnel, Ring, Phase scope, Fountain and Plasma.
+- ◀ ▶ switch looks, 🎲 picks one at random, and the right-click menu can pick **a new look with every song**.
+
+<p align="center"><img src="docs/screenshots/visualizer-neon.png" alt="Visualizer: Neon" width="270"> <img src="docs/screenshots/visualizer-plasma.png" alt="Visualizer: Plasma" width="270"> <img src="docs/screenshots/visualizer-fountain.png" alt="Visualizer: Fountain" width="270"> <img src="docs/screenshots/visualizer-line.png" alt="Visualizer: Line" width="270"></p>
+
+**MilkDrop**
+- The MilkDrop visualizer (Butterchurn) reacts to your PC's sound. It runs in its own window or full screen, with a lyrics button on top.
+- **Get MilkDrop presets**: search a big online collection of presets from inside Soranix and add the ones you like.
+
+<p align="center"><img src="docs/screenshots/milkdrop.png" alt="The MilkDrop visualizer" width="430"> <img src="docs/screenshots/get-presets.png" alt="The Get MilkDrop presets window" width="430"></p>
 
 **Your music**
 - **Library**: Liked Songs, Recently Played, Top Songs and Top Artists, Saved Albums, followed artists, podcasts, and all your playlists. **Double-click** a playlist in the sidebar to play it.
 - **Playlists by other people** (ones you follow, Spotify's own, from search) show their first 100 songs; **Play** plays all of it.
 - **Search**: Spotify-wide search. With Liked Songs or a playlist open, the search box searches inside that list instead.
-- **Playlist editor** and **Spotify playlists you made**: drag songs to reorder (saved to Spotify), add and remove songs, create, rename and delete playlists.
+- **Playlist editor** and **Spotify playlists you made**: drag songs up or down to reorder them (saved to Spotify), add and remove songs, create, rename and delete playlists. Your own **SoundCloud playlists** can be reordered the same way.
 - **Up Next** and **Queue** windows show what plays next and the songs you queued.
 - **Similar music after a search**: play a song from Search and a mix of related artists follows it instead of the other search results. Artists are spaced apart, karaoke and instrumental versions are left out, a few of your liked songs are mixed in, recently played songs aren't repeated, and skipping an artist early plays less of them.
 - **Artist window**: bio and links (MusicBrainz, Wikipedia), discography, follow and unfollow.
-- **Song info**, synced **lyrics** (LRCLIB) and a **MilkDrop** visualizer (Butterchurn) that reacts to your PC's sound.
+- **Song info** and synced **lyrics** (LRCLIB) in Now Playing.
 - Lyrics wrong or missing? **Search** in the lyrics window: type the song and artist, pick the right lyrics, and Soranix keeps your pick for that song. **Earlier / Later** fix the timing.
+- **Lyrics themes**: Default, Player, Sunset, Neon, Paper, Ocean, Amber, Karaoke, Clean, Fire, or follow the skin.
+- **Upload lyrics**: if LRCLIB has none for a song, paste them or open an `.lrc` / `.txt` file (plain or synced) and share them on LRCLIB for everyone.
+
+<p align="center"><img src="docs/screenshots/lyrics-neon.png" alt="Lyrics theme: Neon" width="210"> <img src="docs/screenshots/lyrics-sunset.png" alt="Lyrics theme: Sunset" width="210"> <img src="docs/screenshots/lyrics-karaoke.png" alt="Lyrics theme: Karaoke" width="210"> <img src="docs/screenshots/lyrics-paper.png" alt="Lyrics theme: Paper" width="210"></p>
+<p align="center"><img src="docs/screenshots/upload-lyrics.png" alt="The Upload lyrics window" width="430"></p>
 - **Discover new music**: a grid of covers with a mix made for you. **New mix** and **More** each take 20 songs.
 
 **YouTube Music (in test)**
@@ -155,6 +185,15 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 - Song, artist and cover in Windows' media flyout and lock screen. Its buttons and your keyboard's media keys control Soranix.
 - Previous, Play, Pause, Stop and Next buttons in the taskbar preview.
 - Shows in the taskbar and Alt-Tab like any app.
+
+**Light on your PC**
+- When Soranix is minimized or in the tray, nothing is drawn, so it barely uses the processor while the music plays (about 0.5% of one core in our test).
+- The hidden Spotify web page skips Google's sign-in check and trackers, and closes after a minute without use. Around 500 MB of memory in all at idle, down from about 760 MB.
+
+**About**
+- **About** has tabs for Soranix, Credits, Keyboard shortcuts and Version history.
+
+<p align="center"><img src="docs/screenshots/about.png" alt="The About window" width="430"></p>
 
 ## Keyboard shortcuts
 
@@ -254,5 +293,9 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 ## Credits
 
 Electron ([castLabs build with Widevine](https://github.com/castlabs/electron-releases), MIT), [Butterchurn](https://github.com/jberg/butterchurn) and Butterchurn presets (MIT), [LRCLIB](https://lrclib.net), [MusicBrainz](https://musicbrainz.org), Wikipedia, Deezer API, [Last.fm API](https://www.last.fm/api).
+
+## License
+
+[MIT](LICENSE). Use it, change it, share it; keep the copyright notice and license text with it.
 
 This software is provided "as is", without warranty of any kind.
