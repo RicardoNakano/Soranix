@@ -22,6 +22,13 @@ files:
   - preload.js
   - index.html
   - app.js
+  - ytm.js
+  - ytm-bridge.js
+  - ytm-preload.js
+  - eq-frame.js
+  - spw-preload.js
+  - skin.js
+  - versions.js
   - style.css
   - manifest.json
   - package.json
