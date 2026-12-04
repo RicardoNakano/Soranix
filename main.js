@@ -222,10 +222,14 @@ if (!app.requestSingleInstanceLock()) app.quit();
 // a music link Soranix was started with (spotify: links, when Settings > Links sends them here)
 const linkArg = argv => (argv || []).find(a => /^spotify:/i.test(a) || /^https?:\/\/(open\.spotify\.com|music\.youtube\.com|(www\.)?soundcloud\.com)\//i.test(a)) || '';
 let startLink = linkArg(process.argv);
-// Settings > Minimize to tray / Open when Windows starts (kept here: needed before the page loads)
+// Settings > Close to tray / Open when Windows starts (kept here: needed before the page loads).
+// TRAY.tray = closing the player keeps Soranix running in the tray (on unless turned off);
+// minimizing is always a normal minimize to the taskbar. (Saved as closeTray: the old "tray"
+// setting meant minimize-to-tray, which hid Soranix from the taskbar.)
 const TRAY_FILE = () => path.join(app.getPath('userData'), 'tray.json');
-let TRAY = { tray: false, startup: false };
-try { TRAY = { ...TRAY, ...JSON.parse(fs.readFileSync(TRAY_FILE(), 'utf8')) }; } catch {}
+let TRAY = { tray: true, startup: false };
+try { const t = JSON.parse(fs.readFileSync(TRAY_FILE(), 'utf8')); TRAY = { tray: t.closeTray ?? true, startup: !!t.startup }; } catch {}
+const traySave = () => { try { fs.writeFileSync(TRAY_FILE(), JSON.stringify({ closeTray: TRAY.tray, startup: TRAY.startup })); } catch {} };
 const FROM_LOGIN = process.argv.includes('--tray');   // started by Windows at sign-in
 let tray = null, shownAt = 0;
 // bring Soranix back from the tray (or the taskbar)
@@ -234,8 +238,12 @@ function showPlayer() {
   if (host && !host.isDestroyed()) { host.show(); if (host.isMinimized()) host.restore(); host.setSkipTaskbar(false); }
   if (win && !win.isDestroyed()) { win.show(); win.moveTop(); win.focus(); }
 }
-// Soranix's minimize (its button, or clicking it on the taskbar): to the tray when that's on
-function minimizePlayer() { if (TRAY.tray && tray) hideToTray(); else if (host && !host.isDestroyed()) host.minimize(); }
+// Soranix's minimize (its button, or clicking it on the taskbar): a normal minimize, it stays on the taskbar
+function minimizePlayer() { if (host && !host.isDestroyed()) host.minimize(); }
+// Soranix's close (its X, Alt+F4): to the tray when Close to tray is on (keeps playing), else quit
+let appQuitting = false;
+app.on('before-quit', () => { appQuitting = true; });
+function closePlayer() { if (TRAY.tray && tray) hideToTray(); else quitApp(); }
 function hideToTray() {
   if (win && !win.isDestroyed()) win.hide();
   if (host && !host.isDestroyed()) { host.setSkipTaskbar(true); host.hide(); }
@@ -346,7 +354,9 @@ app.whenReady().then(async () => {
   // "click to minimize", like any other app.
   let playerBlurAt = 0;
   host.on('focus', () => {
-    if (!win || win.isDestroyed()) return;
+    // (Windows may focus the host while it minimizes: focusing the layer then would show it again
+    //  and leave the player stuck on screen)
+    if (!win || win.isDestroyed() || host.isMinimized() || !host.isVisible()) return;
     if (IS_WIN && Date.now() - playerBlurAt < 400 && Date.now() - shownAt > 1000) { playerBlurAt = 0; minimizePlayer(); return; }
     win.moveTop(); win.focus();
   });
@@ -421,16 +431,16 @@ app.whenReady().then(async () => {
   // X11 shape alone decides what it covers (see setShape below); start with almost nothing.
   if (IS_LINUX) { try { win.setShape([{ x: 0, y: 0, width: 1, height: 1 }]); } catch {} }
   else win.setIgnoreMouseEvents(true, { forward: true });
-  if (IS_MAC) {
-    host.on('minimize', () => { if (win && !win.isDestroyed()) win.hide(); });
-    host.on('restore', () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
-  }
+  // The layer goes and comes back with the player. (On Windows it's owned by the host, which
+  // should hide it too, but doesn't always: the player stayed on screen after a minimize.)
+  host.on('minimize', () => { if (win && !win.isDestroyed()) win.hide(); });
+  host.on('restore', () => { if (win && !win.isDestroyed() && host.isVisible()) { win.show(); win.moveTop(); win.focus(); } });
   win.once('ready-to-show', () => {
     if (FROM_LOGIN && TRAY.tray) { trayMake(); return; }   // (started with Windows: waits in the tray)
     host.show(); win.show(); setThumbar();
   });
-  // Minimize to tray: minimizing hides Soranix from the taskbar; its tray icon brings it back
-  if (!IS_MAC) host.on('minimize', () => { if (TRAY.tray && tray) setTimeout(hideToTray, 120); });   // (Windows ignores a hide mid-minimize)
+  // Close to tray: Alt+F4 (or Windows closing the window) hides Soranix to the tray instead of quitting
+  for (const w of [host, win]) w.on('close', e => { if (!appQuitting && TRAY.tray && tray) { e.preventDefault(); hideToTray(); } });
   // Windows forgets the buttons when the taskbar restarts or the window is restored: set them again
   host.on('show', setThumbar);
   host.on('restore', () => { shownAt = Date.now(); setThumbar(); });
@@ -648,6 +658,14 @@ app.whenReady().then(async () => {
     return got;
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
+  // Minimizing / restoring the player made Electron mark both windows always-on-top (WS_EX_TOPMOST),
+  // so after Alt-Tab Soranix stayed above every other app. Put the real setting back each time.
+  const fixTop = () => {
+    if (!win || win.isDestroyed() || host.isDestroyed()) return;
+    if (host.isAlwaysOnTop()) host.setAlwaysOnTop(false);
+    if (!visualizerFullscreen && win.isAlwaysOnTop() !== normalOnTop) win.setAlwaysOnTop(normalOnTop, 'floating');
+  };
+  for (const ev of ['minimize', 'restore', 'show']) host.on(ev, () => { fixTop(); setTimeout(fixTop, 150); });
   // Settings > Always on top: keep the Soranix windows above other apps
   ipcMain.on('on-top', (_e, on) => {
     normalOnTop = !!on;
@@ -667,7 +685,7 @@ app.whenReady().then(async () => {
   });
   app.on('before-quit', () => { try { balancer?.kill(); } catch {} });
 
-  // ---- the tray icon (Settings > Minimize to tray): click = show / hide; right-click = a small menu
+  // ---- the tray icon (Settings > Close to tray): click = show / hide; right-click = a small menu
   function trayMake() {
     if (tray) return;
     const { nativeImage } = require('electron');
@@ -682,7 +700,7 @@ app.whenReady().then(async () => {
       { label: 'Next', click: cmd('next') },
       { label: 'Previous', click: cmd('prev') },
       { type: 'separator' },
-      { label: 'Quit Soranix', click: () => quitApp() },
+      { label: 'Quit Soranix (close completely)', click: () => quitApp() },
     ]));
     if (!IS_MAC) tray.on('click', () => { if (host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) hideToTray(); else showPlayer(); });
   }
@@ -701,13 +719,13 @@ app.whenReady().then(async () => {
         TRAY.startup = !!change.startup;
         setLogin(TRAY.startup);
       }
-      try { fs.writeFileSync(TRAY_FILE(), JSON.stringify(TRAY)); } catch {}
+      traySave();
     }
     return { tray: TRAY.tray, startup: loginOn(), dev: !app.isPackaged };
   });
   app.on('before-quit', trayDrop);
 
-  ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') minimizePlayer(); else if (cmd === 'quit') quitApp(); });
+  ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') minimizePlayer(); else if (cmd === 'close') closePlayer(); else if (cmd === 'quit') quitApp(); });
   // Quit; if something still holds Soranix open a few seconds later, end it anyway, so it never
   // stays in Task Manager (or keeps playing) after being closed.
   function quitApp() { app.quit(); setTimeout(() => app.exit(0), 3000); }
@@ -726,14 +744,15 @@ app.whenReady().then(async () => {
   });
   const YTM_URL = 'https://music.youtube.com/';
   const YTM_BRIDGE = fs.readFileSync(path.join(ROOT, 'ytm-bridge.js'), 'utf8');
-  const YTM_CALLS = new Set(['hello', 'state', 'play', 'pause', 'seek', 'vol', 'next', 'prev', 'load', 'search', 'liked', 'playlists', 'playlist', 'frame', 'videoFor', 'songFor', 'account', 'find', 'album', 'artist', 'home', 'shelfMore', 'history', 'cue', 'like', 'unlike', 'addToPlaylist', 'song', 'page']);
+  const YTM_CALLS = new Set(['hello', 'state', 'play', 'pause', 'seek', 'vol', 'next', 'prev', 'load', 'search', 'liked', 'playlists', 'playlist', 'frame', 'videoFor', 'songFor', 'account', 'find', 'findPage', 'album', 'artist', 'home', 'shelfMore', 'history', 'cue', 'like', 'unlike', 'addToPlaylist', 'song', 'page']);
   function ytmWindow() {
     if (ytm && !ytm.isDestroyed()) return ytm;
     const ses = session.fromPartition('persist:ytm');
     // Google's sign-in refuses browsers built into apps ("This browser or app may not be
-    // secure"). This window introduces itself as Firefox, and without the Chrome-only
-    // "client hints" that would give it away; YouTube Music works the same in Firefox.
-    ses.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0');
+    // secure"). This window introduces itself as the Chrome it's built on (no "Electron" in its
+    // name), like the SoundCloud window. (It used to pose as Firefox 133: Google now turns that
+    // away, as the page underneath is plainly Chrome.)
+    ses.setUserAgent(CHROME_UA);
     // Nobody looks at this window, so it doesn't load pictures (thumbnails, avatars; Soranix shows
     // covers itself) or ad and tracking requests: less memory, processor and network for music.
     // (While its sign-in page is shown, everything loads as normal.)
@@ -748,7 +767,13 @@ app.whenReady().then(async () => {
     });
     ses.webRequest.onBeforeSendHeaders((d, cb) => {
       const h = d.requestHeaders;
-      for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
+      for (const k of Object.keys(h)) {
+        const l = k.toLowerCase();
+        if (l === 'user-agent' && h[k] !== CHROME_UA) h[k] = CHROME_UA;
+        // Electron calls itself only "Chromium" in these; real Chrome adds "Google Chrome"
+        else if (l === 'sec-ch-ua') h[k] = CH_BRANDS(CHROME_MAJOR);
+        else if (l === 'sec-ch-ua-full-version-list') h[k] = CH_BRANDS(process.versions.chrome, '24.0.0.0');
+      }
       cb({ requestHeaders: h });
     });
     ytm = new BrowserWindow({
@@ -904,6 +929,8 @@ app.whenReady().then(async () => {
   let scw = null;
   // the way Chrome itself introduces itself: only the main version, the rest 0 (as Chrome has
   // done since 2023, and Aurora's Chromium does)
+  const CHROME_MAJOR = process.versions.chrome.split('.')[0];
+  const CH_BRANDS = (v, nb = '24') => `"Google Chrome";v="${v}", "Chromium";v="${v}", "Not_A Brand";v="${nb}"`;
   const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
   const SC_URL = 'https://soundcloud.com/';
   const SC_WEB = 'https://soundcloud.com', SC_API = 'https://api-v2.soundcloud.com';
@@ -1234,6 +1261,12 @@ app.whenReady().then(async () => {
     async find(q, filter) {
       const p = { songs: '/search/tracks', artists: '/search/users', albums: '/search/albums', playlists: '/search/playlists_without_albums' }[filter] || '/search';
       return scList(await scGet(`${p}?q=${encodeURIComponent(String(q))}&limit=40`)).map(scCard).filter(Boolean).slice(0, 60);
+    },
+    // one page of results and SoundCloud's link to the next (More)
+    async findPage(q, filter, next) {
+      const p = { songs: '/search/tracks', artists: '/search/users', albums: '/search/albums', playlists: '/search/playlists_without_albums' }[filter] || '/search';
+      const j = await scGet(next || `${p}?q=${encodeURIComponent(String(q))}&limit=40`);
+      return { items: scList(j).map(scCard).filter(Boolean), next: j?.next_href || null };
     },
     // Discover: the sections of SoundCloud's Discover page (its "mixed selections")
     async home() {
@@ -1704,7 +1737,7 @@ app.whenReady().then(async () => {
   ipcMain.on('update-install', () => installUpdate());
   // a restarted player page (a switch to YouTube Music / SoundCloud) asks how far the download is
   ipcMain.handle('update-progress', () => UPD.dl || null);
-  async function checkForUpdate(manual = false) {
+  async function checkForUpdate(manual = false, launch = false) {
     if (UPD.busy) return;
     try {
       const rel = await ghJson(`https://api.github.com/repos/${REPO}/releases/latest`);
@@ -1717,7 +1750,7 @@ app.whenReady().then(async () => {
         return;
       }
       UPD.latest = { version, name: msi.name, size: msi.size, msiUrl: msi.browser_download_url, sumUrl: sum.browser_download_url, sha: PORTED ? msi.digest.slice(7) : '' };
-      say({ state: 'available', manual, version, current: app.getVersion(), sizeMB: Math.round(msi.size / 1048576), notes: String(rel.body || '') });
+      say({ state: 'available', manual, launch, version, current: app.getVersion(), sizeMB: Math.round(msi.size / 1048576), notes: String(rel.body || '') });
     } catch (e) {
       console.log('[update] check failed:', e.message);
       if (manual) say({ state: 'error', message: e.message });
@@ -1766,7 +1799,12 @@ app.whenReady().then(async () => {
     }
   }
   if (app.isPackaged) {
-    setTimeout(() => checkForUpdate(false), 20000);
+    // 8 s after Soranix starts: asked every launch (even after "Later"), once the page is there
+    setTimeout(() => {
+      if (!win || win.isDestroyed()) return;
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(() => checkForUpdate(false, true), 1500));
+      else checkForUpdate(false, true);
+    }, 8000);
     setInterval(() => checkForUpdate(false), 12 * 3600000);
   }
 

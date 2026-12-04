@@ -10,6 +10,7 @@ const setOver = v => { if (v !== over) { over = v; ipcRenderer.send('ui-hover', 
 contextBridge.exposeInMainWorld('desktop', {
   minimize: () => ipcRenderer.send('app-cmd', 'minimize'),
   quit: () => ipcRenderer.send('app-cmd', 'quit'),
+  close: () => ipcRenderer.send('app-cmd', 'close'),   // the player's X: to the tray, or quit
   // Monitors' work areas and full bounds in page coordinates.
   getDisplays: () => ipcRenderer.invoke('get-displays'),
   onDisplays: cb => ipcRenderer.on('displays', (_e, d) => cb(d)),
