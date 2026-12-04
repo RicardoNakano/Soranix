@@ -158,10 +158,14 @@ if (!window.__sx) window.__sx = (() => {
     // Search by type, like YouTube Music's own filter buttons. "all" gives the mixed results.
     // Songs and videos come back as songs (see song()); albums, artists and playlists as
     // { type, id, name, sub, img }.
-    async find(q, filter) {
+    async find(q, filter) { return (await window.__sx.findPage(q, filter)).items.slice(0, 60); },
+    // one page of results and the token for the next (More); YouTube Music gives a next page for the
+    // filtered searches (Songs, Videos, Albums, Artists, Playlists), not for the mixed "All"
+    async findPage(q, filter, next) {
       const P_ = { songs: 'EgWKAQIIAWoMEA4QChADEAQQCRAF', videos: 'EgWKAQIQAWoMEA4QChADEAQQCRAF', albums: 'EgWKAQIYAWoMEA4QChADEAQQCRAF',
         artists: 'EgWKAQIgAWoMEA4QChADEAQQCRAF', playlists: 'EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=' };
-      const j = await call('search', P_[filter] ? { query: String(q), params: P_[filter] } : { query: String(q) });
+      const j = next ? await call('search', { continuation: String(next) })
+        : await call('search', P_[filter] ? { query: String(q), params: P_[filter] } : { query: String(q) });
       const out = [];
       // "All": the top-result card lists songs without their artist (the card is the artist)
       const byCard = new Map();
@@ -195,7 +199,7 @@ if (!window.__sx) window.__sx = (() => {
           }
         } catch {}
       }
-      return out.slice(0, 60);
+      return { items: out, next: walk(j, 'nextContinuationData')[0]?.continuation || walk(j, 'continuationCommand')[0]?.token || null };
     },
     // YouTube Music's home page, the way its Discover view (and Limusic's) shows it: shelves like
     // "Listen again", "Mixed for you", "Albums for you", each a row of covers. Songs and videos

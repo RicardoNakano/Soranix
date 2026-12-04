@@ -1198,7 +1198,7 @@ function renderView() {
       // each song's cover next to its number (the address comes with the list: no extra requests)
       (cls === 'num' && r.img && rowArt() ? `<img class="rowart" src="${esc(r.img)}" alt="" loading="lazy">` : '') +
       `${esc(f(r, i))}</td>`).join('') + '</tr>').join('');
-  $('#lib-more').disabled = !v.next;
+  $('#lib-more').disabled = v.canMore ? !v.canMore() : !v.next;   // (YouTube Music / SoundCloud search pages itself)
   $('#q').placeholder = listSearchable(v) ? `Search in ${v.title}...` : 'Search songs, artists, albums, playlists...';
   $('#b-search').textContent = listSearchable(v) ? 'Find' : 'Search';
   libStatus(v.loading ? '' : v.filter != null && v.filter !== ''
@@ -1820,7 +1820,7 @@ function setupWindows() {
       else if (act === 'minimize') { if (window.desktop) window.desktop.minimize(); else w.classList.toggle('shaded'); }
       else if (act === 'close') {
         if (k !== 'main') showWin(k, false);
-        else if (window.desktop) window.desktop.quit(); // closing the main window quits, like a classic player
+        else if (window.desktop) (window.desktop.close || window.desktop.quit)(); // to the tray (Settings > Close to tray), or quit
         else ['eq', 'pl', 'lib'].forEach(x => showWin(x, false));
       }
     }));
@@ -2198,7 +2198,7 @@ function settingsItems() {
     ] },
     { label: 'Hardware acceleration: ' + (!GPUS ? '?' : GPUS.active ? 'on' : 'off') + (GPUS && GPUS.next !== GPUS.active ? ' (changes at restart)' : ''), disabled: !window.desktop?.gpu, sub: gpuItems },
     '-',
-    { label: 'Minimize to tray (icon next to the clock)', check: !!TRAYS?.tray, disabled: !window.desktop?.tray, fn: () => setTray({ tray: !TRAYS?.tray }) },
+    { label: 'Close to tray (X keeps Soranix playing; right-click its icon to quit)', check: !!TRAYS?.tray, disabled: !window.desktop?.tray, fn: () => setTray({ tray: !TRAYS?.tray }) },
     { label: 'Open Soranix when ' + OS_NAME + ' starts' + (TRAYS?.tray ? ' (waits in the tray)' : ''), check: !!TRAYS?.startup, disabled: !window.desktop?.tray, fn: () => setTray({ startup: !TRAYS?.startup }) },
     { label: 'Links (play Spotify, YouTube Music and SoundCloud links)', sub: linkItems },
     { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
@@ -6603,7 +6603,8 @@ const plainNotes = md => String(md || '')
 window.desktop?.onUpdate?.(async m => {
   if (m.state === 'available') {
     const later = LS.get('updLater');
-    if (!m.manual && later?.version === m.version && Date.now() - later.at < DAY) return;
+    // (Later quiets the twice-a-day check for a day; at every launch it's asked again)
+    if (!m.manual && !m.launch && later?.version === m.version && Date.now() - later.at < DAY) return;
     const notes = plainNotes(m.notes);
     const yes = await winConfirm(
       `Soranix ${m.version} is available (you have ${m.current}).\n\n` +
@@ -6705,13 +6706,13 @@ function toggleMute() {
   else { setVol(S.unmuteVol || 50); showMsg('VOLUME: ' + S.vol + '%', 1000); }
 }
 /* Ctrl+P: the Settings menu, opened at the main window's options button */
-/* Settings > Minimize to tray / Open when Windows starts (kept by the desktop app) */
+/* Settings > Close to tray / Open when Windows starts (kept by the desktop app) */
 let TRAYS = null;
 const OS_NAME = { darwin: 'your Mac', linux: 'your computer' }[window.desktop?.platform] || 'Windows';
 window.desktop?.tray?.().then(r => { TRAYS = r; }).catch(() => {});
 async function setTray(change) {
   try { TRAYS = await window.desktop.tray(change); } catch (e) { return showMsg('COULD NOT CHANGE IT: ' + e.message.toUpperCase(), 3000); }
-  if ('tray' in change) showMsg(TRAYS.tray ? 'MINIMIZE GOES TO THE TRAY' : 'MINIMIZE GOES TO THE TASKBAR', 2500);
+  if ('tray' in change) showMsg(TRAYS.tray ? 'CLOSE KEEPS SORANIX IN THE TRAY' : 'CLOSE QUITS SORANIX', 2500);
   if ('startup' in change) showMsg(TRAYS.startup ? `SORANIX OPENS WHEN ${OS_NAME.toUpperCase()} STARTS` : `SORANIX NO LONGER OPENS WITH ${OS_NAME.toUpperCase()}`, 2500);
 }
 function openSettingsMenu() {

@@ -745,9 +745,27 @@ async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
   const view = { node: 'ytsearch', title: 'Search: ' + q, sub: W().name, kind, rows: [], loading: true, tabs: YT.svc === 'sc' ? SC_TABS : YT_TABS, tabKey: filter, onTab: k => ytSearch(q, k, false) };
   setView(view, push);
   try {
-    const items = await ytCached(`q2:${filter}:${q.toLowerCase()}`, YT_KEEP.search, () => ytCall('find', q, filter === 'all' ? '' : filter));
-    view.rows = items.map(ytItem).filter(r => r && r.type === kind);
+    const f = filter === 'all' ? '' : filter;
+    const first = await ytCached(`q3:${filter}:${q.toLowerCase()}`, YT_KEEP.search, () => ytCall('findPage', q, f));
+    view.rows = first.items.map(ytItem).filter(r => r && r.type === kind);
     if (!view.rows.length) view.empty = 'Nothing found.';
+    // More: the next page of results (up to 500 in all)
+    let next = first.next, busy = false;
+    view.canMore = () => !!next && !busy && view.rows.length < 500;
+    view.onMore = async () => {
+      if (!view.canMore()) return;
+      busy = true; renderView(); libStatus('Loading more...');
+      try {
+        const r = await ytCall('findPage', q, f, next);
+        next = r.next;
+        const seen = new Set(view.rows.map(x => x.uri || x.id)), before = view.rows.length;
+        view.rows.push(...r.items.map(ytItem).filter(x => x && x.type === kind && !seen.has(x.uri || x.id) && seen.add(x.uri || x.id)));
+        if (view.rows.length === before) { next = null; libStatus('Nothing more found.'); }
+        else libStatus(view.rows.length + ' results.');
+      } catch (e) { libStatus('Could not load more: ' + e.message); }
+      busy = false;
+      if (L.view === view) renderView();
+    };
   } catch (e) { view.empty = 'Could not search: ' + e.message; }
   view.loading = false;
   if (L.view === view) renderView();
