@@ -339,7 +339,10 @@ async function downloadSongs(tracks, name = '') {
   const STATE = { '': '', find: 'looking up...', cover: 'finding cover...', nf: 'not on YouTube Music', queued: 'waiting', downloading: '', tagging: 'tagging...', done: 'saved', exists: 'already there', error: 'failed', cancelled: 'cancelled' };
   // each song has a box: only the ticked ones are downloaded (all ticked at first)
   const rowHtml = it => `<div class="idl-row ${!it.on ? 'skip' : it.state === 'done' || it.state === 'exists' ? 'ok' : it.state === 'error' || it.state === 'nf' ? 'bad' : it.state === 'cancelled' ? 'skip' : 'wait'}" data-i="${it.i}" title="${esc(it.err || '')}">` +
-    `<input type="checkbox" class="idl-ck" ${it.on ? 'checked' : ''} ${running ? 'disabled' : ''} title="Download this song"><span class="n">${it.i + 1}.</span><span class="a">${esc(it.artist ? it.artist + ' - ' : '')}${esc(it.title)}</span>` +
+    `<input type="checkbox" class="idl-ck" ${it.on ? 'checked' : ''} ${running ? 'disabled' : ''} title="Download this song"><span class="n">${it.i + 1}.</span>` +
+    // the song's cover (the one going into the file, once it's been picked)
+    `<span class="idl-art">${it.cover || it.t.img || idlCover(it.t) ? `<img src="${esc(it.cover || it.t.img || idlCover(it.t))}" alt="" loading="lazy">` : ''}</span>` +
+    `<span class="a">${esc(it.artist ? it.artist + ' - ' : '')}${esc(it.title)}</span>` +
     `<span class="b">${it.state === 'downloading' ? `<span class="idl-bar"><i style="width:${it.pct}%"></i></span> ${it.pct}%` : esc(it.err && it.state === 'error' ? 'failed: ' + it.err : STATE[it.state] || '')}</span></div>`;
   const ticks = () => {
     const n = items.filter(it => it.on).length, all = $('[data-all]', back);
