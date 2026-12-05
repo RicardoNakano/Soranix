@@ -374,7 +374,10 @@ async function downloadSongs(tracks, name = '') {
 /* ------------------------------------------------------------------ My lists: Import... and Download... */
 (() => {
   const imp = $('#mx-imp'), dl = $('#mx-dl');
-  if (!window.desktop?.dl) { imp?.remove(); dl?.remove(); return; }
+  if (!window.desktop?.dl) { imp?.remove(); dl?.remove(); $('#np-dl')?.remove(); return; }
   if (imp) imp.onclick = importPlaylist;
+  // Now Playing's Download button: the song playing now
+  const np = $('#np-dl');
+  if (np) np.onclick = () => (S.track && S.track.type !== 'episode' ? downloadSongs([S.track]) : showMsg('PLAY A SONG FIRST', 1500));
   if (dl) dl.onclick = () => { const l = mixById(MXV.sel); if (l?.songs.length) downloadSongs(l.songs.map(s => ({ ...s })), l.name); else showMsg('PICK A LIST WITH SONGS FIRST', 1500); };
 })();

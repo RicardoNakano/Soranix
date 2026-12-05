@@ -290,6 +290,9 @@ input:not([type]):focus{box-shadow:inset 0 0 0 1px #0a0}
 /* ---------------- now playing window ---------------- */
 .np-tabs{display:flex;align-items:center;gap:4px}
 .np-tabs .lcdtag{margin-left:auto}
+/* Download (import-dl.js): next to SYNCED, or at the right end when there's no tag */
+.np-tabs .np-dl{padding:0 8px}
+.np-tabs .lcdtag:empty + .np-dl{margin-left:auto}
 .npbtn{display:flex;align-items:center;gap:5px;height:20px;padding:0 9px 0 6px;cursor:pointer;
   font:bold 11px/18px var(--font);color:#e6e8f2;border:1px solid #000;
   background:linear-gradient(#5b5e78,#34364a);box-shadow:inset 1px 1px 0 #8a8daa}
