@@ -8,11 +8,19 @@ powershell -ExecutionPolicy Bypass -File publish.ps1 -NotesFile notes.md
 
 ## To do
 
+- **Drag songs from Up Next into your playlists.** Drag a song from the Up Next window onto one of your own playlists in the library sidebar (Spotify, YouTube Music or SoundCloud) to add it there. A song from another service can't go into that service's playlist: say so instead of adding it. Spotify: one add request per drop (save requests).
+- **Find out: YouTube Music still plays sound at volume 0.** With the volume slider at 0 in YouTube Music mode, music can still be heard. Find out why (the hidden YouTube Music window's own volume, the equalizer path, or 0 being treated as "no value") and fix it so 0 is silent.
+- **Click the song title to see song info.** Clicking the scrolling title in the main window's display (the "1. Artist - Song (3:31)" marquee) should open the song's info / details, not show or hide the playlist (PL) window.
 - Later (once nobody is on 1.0.327-1.0.329): remove the old-name launcher from the installer (`installer\oldname.cs`, the OldNameLauncher component in `installer\Soranix.wxs`, its lines in `build-msi.ps1`).
 - **Later: .milk presets.** milkdrop-preset-converter 0.1.2 (MIT) is in devDependencies; the checker accepts its output (113 of 117 sample .milk files converted from projectM's cream-of-the-crop). Left: rerun the checker tests after the last edit, copy the converter to vendor/ and load it, convert dropped / loaded .milk files, test in the app, About credits.
 - **Later: improve listening to line up lyrics.** It's sure on about half of songs (none wrong so far); dense rap, some Arabic songs and Nirvana were left alone. Ideas: a calmer "listening" sign than the red/green blink, more songs to tune on, a better voice detector.
 - **Later: Deus Ex Amp skin.** No song title in the display, empty kbps / kHz, EQ sliders not visible, the playlist has no time. (Winamp5 Classified is fine.)
 - **Later: Spotify Liked Songs reorder.** Not possible with the Web API (skipped on purpose; SoundCloud Likes can't be reordered either).
+
+## Ready for the next release (pull request: feature/import-and-downloads)
+
+- **Import playlist.** My lists > Import...: open a playlist file (CSV from TuneMyMusic, Exportify, Soundiiz and the like; a file with several playlists lets you pick one). Each song is looked up on YouTube Music (two at a time, kept for 30 days; no Spotify requests) and scored by title, artist, length and version, so covers, live versions and slowed / sped-up edits lose. Green = sure, yellow = likely, red = not found; click a song to pick another result or skip it. Save as my list makes a mixed playlist; Download... saves the songs. (Idea from CSVMusic; written from scratch, none of its code is used: it has no license.)
+- **Download songs.** Right-click songs (any service) > Download..., a playlist > Download..., or My lists > Download...: M4A (as YouTube Music sends it) or MP3, with title, artist, album, track number and a 600x600 cover written in, and a .m3u8 playlist; songs already in the folder are skipped, so a stopped download picks up where it left off. Folder (default Music\Soranix\<playlist>) and format are remembered. Spotify and SoundCloud songs are looked up on YouTube Music first. yt-dlp (23 MB) and ffmpeg (about 200 MB zip) are fetched on first use from their official GitHub releases, checked against the published SHA-256, kept in %APPDATA%\Soranix\tools; an ffmpeg already on the PC is used instead; Update yt-dlp button. macOS: needs ffmpeg from Homebrew (no official build to fetch).
 
 ## Done (shipped in 1.0.341)
 

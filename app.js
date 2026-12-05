@@ -674,8 +674,8 @@ function mixTreeNodes() {
   return [['grp', 'Mixed playlists' + (MIX.lists.length ? ` (${MIX.lists.length})` : '')],
     ...MIX.lists.map(l => ['mix:' + l.id, l.name, 1]), ['mixnew', '+ New mixed playlist', 1]];
 }
-async function mixNew(tracks = []) {
-  const name = await winPrompt('Name for the new mixed playlist:', 'My mix', { title: 'NEW MIXED PLAYLIST', ok: 'Create' });
+async function mixNew(tracks = [], suggest = 'My mix') {
+  const name = await winPrompt('Name for the new mixed playlist:', suggest, { title: 'NEW MIXED PLAYLIST', ok: 'Create' });
   if (!name) return null;
   const l = { id: Date.now().toString(36), name, songs: tracks.filter(t => t?.type === 'track').map(mixSong) };
   MIX.lists.push(l); mixSave(); renderTree();
@@ -2096,6 +2096,8 @@ async function songMenu(e, tracks, src) {
       one && svcOfRow(one) === 'sp' && { label: 'Copy Spotify URI', fn: () => copyText(one.uri, 'URI') },
       { label: tracks.length > 1 ? 'Copy "Artist - Title" (all)' : 'Copy "Artist - Title"', fn: () => copyText(tracks.map(t => `${t.artist} - ${t.name}`).join('\n'), 'TITLE') },
     ].filter(Boolean) },
+    // save as audio files (import-dl.js)
+    window.desktop?.dl && { label: tracks.length > 1 ? `Download ${songs(tracks.length)}...` : 'Download...', fn: () => downloadSongs(tracks, src.playlist?.name || (L.view?.mixId ? L.view.title : '')) },
   ].filter(Boolean);
   openMenu(pos, items);
   // open instantly, then flip the Like item once Spotify answers
@@ -3315,6 +3317,7 @@ function playlistMenu(e, p) {
         .map(x => ({ label: x.name, fn: async () => { const t = await playlistTracks(p); if (t.length) addToPlaylist(t, x); } })),
     ] },
     { label: PINS.has(p.id) ? 'Unpin playlist' : 'Pin playlist', fn: () => togglePin(p) },
+    window.desktop?.dl && { label: 'Download...', disabled: !canList, fn: async () => { const t = await playlistTracks(p); if (t.length) downloadSongs(t, p.name); } },
     '-',
     { label: 'Share', key: 'S', sub: [
       { label: 'Copy playlist link', fn: () => copyText('https://open.spotify.com/playlist/' + p.id, 'LINK') },
@@ -3965,6 +3968,7 @@ const ABOUT_CREDITS = [
   '',
   'MORE',
   'Artist info: MusicBrainz and Wikipedia',
+  'Download songs: yt-dlp (Unlicense) and ffmpeg (GPL), fetched on first use from their GitHub releases',
   'Similar music: Deezer (related artists)',
   'Visualizer: Butterchurn and its preset collection (MilkDrop presets by their many authors)',
   'Skins: the classic Winamp 2 skin format (.wsz); many at the Winamp Skin Museum (skins.webamp.org)',
