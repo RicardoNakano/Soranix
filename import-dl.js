@@ -293,15 +293,20 @@ async function idlSpotifyCover(t, title, artist, dur) {
 }
 
 /* ------------------------------------------------------------------ Download songs */
-async function downloadSongs(tracks, name = '') {
+// SoundCloud songs come straight from SoundCloud (except Go+ songs, which it only plays 30 s of
+// without Go+: those are looked up on YouTube Music like Spotify songs)
+const idlGoPlus = t => t.mvt === 'SNIP' || / \(Go\+\)$/.test(t.name || '');
+const idlScPage = t => (svcOfRow(t) === 'sc' && !idlGoPlus(t) && /^\/[^/]+\/[^/]+/.test(t.url || '') ? 'https://soundcloud.com' + t.url : '');
+// auto: start right away (the library's download button)
+async function downloadSongs(tracks, name = '', auto = false) {
   if (!window.desktop?.dl) return showMsg('DOWNLOADING NEEDS THE DESKTOP APP', 2000);
   tracks = (tracks || []).filter(t => t && t.type !== 'episode' && !t.episode);
   if (!tracks.length) return showMsg('NO SONGS TO DOWNLOAD', 1500);
   if ($('.dlg-back .idl-dl')) { showMsg('A DOWNLOAD WINDOW IS ALREADY OPEN', 1500); return; }
   let st;
   try { st = await window.desktop.dl('status'); } catch (e) { return showMsg('DOWNLOADS: ' + e.message.toUpperCase(), 2500); }
-  const items = tracks.map((t, i) => ({ t, i, title: t.name || '', artist: idlArtist(t), album: idlAlbum(t), dur: t.dur || t.duration_ms || 0,
-    id: t.idlId || (svcOfRow(t) === 'yt' ? t.id : ''), state: '', pct: 0, err: '' }));
+  const items = tracks.map((t, i) => ({ t, i, title: (t.name || '').replace(/ \(Go\+\)$/, ''), artist: idlArtist(t), album: idlAlbum(t), dur: t.dur || t.duration_ms || 0,
+    id: t.idlId || (svcOfRow(t) === 'yt' ? t.id : ''), sc: t.idlId ? '' : idlScPage(t), state: '', pct: 0, err: '' }));
   const w = idlWindow('idl-dl', 'Download songs',
     `<div class="idl-where"><span>${esc(songs(items.length))}${name ? ` from <b>${esc(name)}</b>` : ''} to</span><span class="idl-folder"></span>` +
     `<button class="btn sm" data-folder>Change...</button><button class="btn sm" data-open>Open folder</button></div>` +
@@ -380,7 +385,7 @@ async function downloadSongs(tracks, name = '') {
       // 1. yt-dlp and ffmpeg (first time only)
       if (st.need.ytdlp || st.need.ffmpeg) { say('Getting the download tools (once)...'); st = await window.desktop.dl('install'); showSet(); say(''); }
       // 2. songs not from YouTube Music: looked up there first
-      for (const it of items) if (!it.id && it.state !== 'nf') it.state = 'find';
+      for (const it of items) if (!it.id && !it.sc && it.state !== 'nf') it.state = 'find';
       render();
       let next = 0;
       const look = async () => {
@@ -393,12 +398,13 @@ async function downloadSongs(tracks, name = '') {
       };
       await Promise.all([look(), look()]);
       if (!running) { for (const it of items) if (it.state === 'find') it.state = ''; render(); goBtn.textContent = 'Download'; return say('Stopped.'); }
-      go = items.filter(it => it.id && it.state !== 'nf');
+      go = items.filter(it => (it.id || it.sc) && it.state !== 'nf');
       if (!go.length) throw new Error('none of the songs were found on YouTube Music');
       // 3. the covers (Download's Cover choice)
       const mode = LS.get('dlCover', 'spotify');
       let noSpotify = false, notFound = 0;
-      if (mode === 'youtube') for (const it of go) it.cover = `https://i.ytimg.com/vi/${it.id}/maxresdefault.jpg`;
+      // (SoundCloud songs have no YouTube video: their SoundCloud artwork)
+      if (mode === 'youtube') for (const it of go) it.cover = it.sc ? idlCover(it.t) : `https://i.ytimg.com/vi/${it.id}/maxresdefault.jpg`;
       else {
         go.forEach(it => { it.state = 'cover'; }); render();
         let k = 0;
@@ -418,7 +424,7 @@ async function downloadSongs(tracks, name = '') {
       go.forEach(it => { it.state = 'queued'; it.err = ''; it.pct = 0; }); render();
       if (noSpotify) say("Spotify covers need Soranix's Spotify web session (Spotify sign-in): YouTube Music's pictures are used.");
       else if (notFound) say(`${notFound} not found on Spotify: YouTube Music's picture is used for ${notFound === 1 ? 'it' : 'those'}.`);
-      const r = await window.desktop.dl('start', { name, items: go.map(it => ({ id: it.id, title: it.title, artist: it.artist, album: it.album, dur: it.dur, n: it.i + 1, cover: it.cover || idlCover(it.t) })) });
+      const r = await window.desktop.dl('start', { name, items: go.map(it => ({ id: it.id, sc: it.sc, title: it.title, artist: it.artist, album: it.album, dur: it.dur, n: it.i + 1, cover: it.cover || idlCover(it.t) })) });
       job = r.job;
       for (const m of early.splice(0)) onDl(m);
     } catch (e) {
@@ -428,8 +434,26 @@ async function downloadSongs(tracks, name = '') {
     }
   };
   $('[data-c]', back).onclick = () => w.close();
+  if (auto) goBtn.click();
   // closing the window doesn't stop a download: it goes on, and says when it's finished
   w.onClose = () => { if (!running) IDL.onDl.delete(onDl); else showMsg('DOWNLOADING IN THE BACKGROUND...', 2000); };
+}
+
+/* ------------------------------------------------------------------ the library's download button
+   (next to Now Playing, on any list of songs: a playlist, an album, Liked...): every song of the
+   list, all its pages, into a folder named after it, started right away */
+async function downloadView() {
+  const v = L.view; if (!v) return;
+  const btn = $('#lib-dl'); if (btn) btn.disabled = true;
+  try {
+    // the rest of a long list first (the pages More would show)
+    for (let n = 0; n < 100 && L.view === v && (v.next || v.canMore?.()); n++) {
+      const had = v.rows.length; await loadMore(); if (v.rows.length === had) break;
+    }
+    const rows = v.rows.filter(r => r?.type === 'track');
+    if (!rows.length) return showMsg('NO SONGS IN THIS LIST', 1500);
+    downloadSongs(rows, v.title || 'Soranix', true);
+  } finally { if (btn) btn.disabled = false; }
 }
 
 /* ------------------------------------------------------------------ My lists: Import... and Download... */

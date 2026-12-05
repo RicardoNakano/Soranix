@@ -1156,9 +1156,12 @@ function renderView() {
   $('#viewhead').innerHTML = (v.img ? `<img src="${esc(v.img)}" alt="">` : '') +
     `<div>${esc(v.title || '')}${v.sub ? `<div class="sub">${esc(v.sub)}</div>` : ''}</div>` +
     (v.actions || []).map((a, i) => `<button class="btn sm" data-a="${i}">${esc(a[0])}</button>`).join('') +
+    // download every song of this list into a folder named after it (import-dl.js)
+    (window.desktop?.dl && v.kind !== 'cards' && v.rows?.some(r => r?.type === 'track') ? `<button class="np-dl lib-dl" id="lib-dl" title="Download all the songs in this list into a folder named after it">&#x2913;</button>` : '') +
     `<button class="btn sm yellow lyr-btn" id="lyr-open" title="Cover art and lyrics for the playing song">Now Playing</button>`;
   $$('#viewhead button[data-a]').forEach(b => b.onclick = () => v.actions[+b.dataset.a][1]());
   $('#lyr-open').onclick = () => toggleLyrics();
+  if ($('#lib-dl')) $('#lib-dl').onclick = () => downloadView();
   // a grid of covers instead of the table (YouTube Music's Discover)
   const cardsMode = v.kind === 'cards';
   if (!cardsMode) $('#lib-newmix').style.display = 'none';

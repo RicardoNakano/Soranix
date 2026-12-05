@@ -11,8 +11,12 @@
    the computer is used instead when there is one. yt-dlp can be updated from the Download window
    (it needs updating whenever YouTube changes something).
 
-   Only YouTube video ids (11 letters, digits, - and _) reach yt-dlp, and every program gets its
-   arguments as a list (no shell), so nothing in a song's name can run as a command. */
+   SoundCloud songs are downloaded from SoundCloud itself (their soundcloud.com page), everything
+   else from YouTube Music.
+
+   Only YouTube video ids (11 letters, digits, - and _) and soundcloud.com song pages reach yt-dlp,
+   and every program gets its arguments as a list (no shell), so nothing in a song's name can run
+   as a command. */
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
 
@@ -162,7 +166,8 @@ module.exports = function setupDownloads({ ipcMain, app, shell, getWin }) {
   async function oneSong(job, it, i) {
     const say = m => send({ type: 'song', job: job.id, i, ...m });
     const ext = job.format === 'mp3' ? 'mp3' : 'm4a';
-    const base = safeName(`${it.artist || 'Unknown artist'} - ${it.title || it.id}`);
+    const base = safeName(`${it.artist || 'Unknown artist'} - ${it.title || it.id || 'Untitled'}`);
+    const page = it.sc || 'https://www.youtube.com/watch?v=' + it.id;
     const final = path.join(job.dir, base + '.' + ext);
     if (fs.existsSync(final)) { job.files[i] = { file: base + '.' + ext, it }; return say({ state: 'exists' }); }
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'soranix-dl-'));
@@ -173,7 +178,7 @@ module.exports = function setupDownloads({ ipcMain, app, shell, getWin }) {
         '-o', path.join(work, 'a.%(ext)s'), '--no-simulate', '--print', 'after_move:filepath',
         '--progress', '--newline', '--progress-template', 'download:SXP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s',
         ...(job.ff && job.ff !== 'ffmpeg' ? ['--ffmpeg-location', job.ff] : []),
-        'https://www.youtube.com/watch?v=' + it.id];
+        page];
       let lastPct = -1;
       const r = await run(bin('yt-dlp'), args, l => {
         const m = l.match(/^SXP (\d+) (\S+) (\S+)/); if (!m) return;
@@ -185,10 +190,10 @@ module.exports = function setupDownloads({ ipcMain, app, shell, getWin }) {
       if (r.code !== 0 || !src) throw new Error(lastError(r.err || r.out));
       say({ state: 'tagging' });
       const cover = path.join(work, 'cover.img');
-      const hasCover = await getCover(it.cover, cover) || await getCover(`https://i.ytimg.com/vi/${it.id}/maxresdefault.jpg`, cover)
-        || await getCover(`https://i.ytimg.com/vi/${it.id}/hqdefault.jpg`, cover);
+      const hasCover = await getCover(it.cover, cover) || (!it.sc && (await getCover(`https://i.ytimg.com/vi/${it.id}/maxresdefault.jpg`, cover)
+        || await getCover(`https://i.ytimg.com/vi/${it.id}/hqdefault.jpg`, cover)));
       const meta = [['title', it.title], ['artist', it.artist], ['album_artist', it.albumArtist || it.artist], ['album', it.album || job.name || ''],
-        ['track', it.n ? String(it.n) : ''], ['comment', 'https://music.youtube.com/watch?v=' + it.id]]
+        ['track', it.n ? String(it.n) : ''], ['comment', it.sc || 'https://music.youtube.com/watch?v=' + it.id]]
         .filter(([, v]) => v).flatMap(([k, v]) => ['-metadata', `${k}=${String(v).slice(0, 500)}`]);
       const srcIsM4a = /\.(m4a|mp4)$/i.test(src);
       const out = path.join(work, 'out.' + ext);
@@ -235,8 +240,10 @@ module.exports = function setupDownloads({ ipcMain, app, shell, getWin }) {
     const ff = await findFfmpeg();
     if (!fs.existsSync(bin('yt-dlp')) || !ff) throw new Error('yt-dlp and ffmpeg are not ready yet');
     const s = v => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
-    const items = (Array.isArray(d?.items) ? d.items : []).filter(x => /^[\w-]{11}$/.test(String(x?.id || ''))).slice(0, 5000).map(x => ({
-      id: String(x.id), title: s(x.title), artist: s(x.artist), albumArtist: s(x.albumArtist), album: s(x.album), n: Math.max(0, Math.floor(+x.n || 0)),
+    // a YouTube video id, or a SoundCloud song's page
+    const SC_PAGE = /^https:\/\/soundcloud\.com\/[\w%.~-]+\/[\w%.~-]+(\/s-[\w-]+)?$/;
+    const items = (Array.isArray(d?.items) ? d.items : []).filter(x => /^[\w-]{11}$/.test(String(x?.id || '')) || SC_PAGE.test(String(x?.sc || ''))).slice(0, 5000).map(x => ({
+      id: /^[\w-]{11}$/.test(String(x.id || '')) ? String(x.id) : '', sc: SC_PAGE.test(String(x.sc || '')) ? String(x.sc) : '', title: s(x.title), artist: s(x.artist), albumArtist: s(x.albumArtist), album: s(x.album), n: Math.max(0, Math.floor(+x.n || 0)),
       dur: Math.max(0, +x.dur || 0), cover: /^https:\/\//i.test(String(x.cover || '')) ? String(x.cover).slice(0, 2000) : '',
     }));
     if (!items.length) throw new Error('no songs to download');
