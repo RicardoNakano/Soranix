@@ -255,6 +255,43 @@ function importPlaylist() {
   w.onClose = () => { stop = true; };
 }
 
+/* ------------------------------------------------------------------ covers for downloads
+   Download asks which cover goes into the files (remembered):
+   - "spotify": the album cover from Spotify. Spotify songs have it already; other songs are
+     looked up with Spotify's web player search (the hidden Spotify web session: not the Web API,
+     so no app requests used), one search per song, kept for 30 days. Not found, or no Spotify
+     sign-in: YouTube Music's own album picture.
+   - "youtube": the video's thumbnail (the middle square of it). */
+// a video's title as a song: "Artist - Song (Official Video)" -> Song, by Artist
+function idlSongOf(title, artist) {
+  let t = String(title || '').split(/\s+[|•]\s+/)[0]
+    .replace(/\s*[\(\[](official|music video|lyric|lyrics|audio|video|visualizer|hd|hq|4k|mv|m\/v)[^\)\]]*[\)\]]/gi, '')
+    .replace(/\s*-?\s*(official (music )?video|lyrics?|audio)\s*$/i, '').trim();
+  const m = t.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (m && (!artist || idlShare(idlToks(m[1]), idlToks(artist)) > 0.5 || idlShare(idlToks(artist), idlToks(m[1])) > 0.5)) return { title: m[2].trim(), artist: m[1].trim() };
+  return { title: t, artist: String(artist || '') };
+}
+// the album cover's address on Spotify, '' when not found, null when Spotify couldn't be asked
+async function idlSpotifyCover(t, title, artist, dur) {
+  if (svcOfRow(t) === 'sp') return idlCover(t) || '';
+  const want = { ...idlSongOf(title, artist), dur };
+  const key = 'spc:' + idlNorm(`${want.title}|${want.artist}`);
+  const c = await DB.get(key);
+  if (c && Date.now() - c.at < 30 * 864e5) return c.v;
+  if (!window.desktop?.spw || !SPW.on || !(await spwReady().catch(() => false))) return null;
+  let v = '';
+  try {
+    const s = (await spq('searchDesktop', { searchTerm: `${idlCleanTitle(want.title)} ${idlFirstArtist(want.artist)}`.trim(), offset: 0, limit: 5, numberOfTopResults: 5,
+      includeAudiobooks: false, includePreReleases: false, includeLocalConcertsField: false, includeArtistHasConcertsField: false }))?.searchV2;
+    const best = (s?.tracksV2?.items || []).map(x => pfTrack(x.item?.data)).filter(x => x?.album?.images?.length)
+      .map(x => ({ x, s: idlScore(want, { title: x.name, artists: x.artists.map(a => a.name), dur: x.duration_ms, album: x.album.name }) }))
+      .sort((a, b) => b.s - a.s)[0];
+    v = best && best.s >= IDL_SURE ? best.x.album.images[0].url : '';
+  } catch { return null; }
+  DB.set(key, { at: Date.now(), v });
+  return v;
+}
+
 /* ------------------------------------------------------------------ Download songs */
 async function downloadSongs(tracks, name = '') {
   if (!window.desktop?.dl) return showMsg('DOWNLOADING NEEDS THE DESKTOP APP', 2000);
@@ -271,6 +308,8 @@ async function downloadSongs(tracks, name = '') {
     `<div class="idl-opts"><label><input type="radio" name="idlfmt" value="m4a"> M4A (best quality, as YouTube Music sends it)</label>` +
     `<label><input type="radio" name="idlfmt" value="mp3"> MP3 (plays everywhere)</label>` +
     `<label ${name ? '' : 'hidden'}><input type="checkbox" data-m3u> Make a .m3u8 playlist</label></div>` +
+    `<div class="idl-opts"><span>Cover:</span><label title="The album's cover, found on Spotify (for songs not from Spotify: one search each, kept for 30 days)"><input type="radio" name="idlcov" value="spotify"> Album cover from Spotify</label>` +
+    `<label title="The video's thumbnail picture (its middle square)"><input type="radio" name="idlcov" value="youtube"> YouTube thumbnail</label></div>` +
     `<div class="dlg-note idl-tool"></div>` +
     `<div class="idl-list"></div>` +
     `<div class="dlg-note idl-msg"></div>` +
@@ -292,7 +331,7 @@ async function downloadSongs(tracks, name = '') {
       : `yt-dlp ${st.ytdlp}, ffmpeg ${st.ffmpegOwn ? '(Soranix\'s copy)' : '(already on this computer)'}`;
     upBtn.hidden = !st.ytdlp;
   };
-  const STATE = { '': '', find: 'looking up...', nf: 'not on YouTube Music', queued: 'waiting', downloading: '', tagging: 'tagging...', done: 'saved', exists: 'already there', error: 'failed', cancelled: 'cancelled' };
+  const STATE = { '': '', find: 'looking up...', cover: 'finding cover...', nf: 'not on YouTube Music', queued: 'waiting', downloading: '', tagging: 'tagging...', done: 'saved', exists: 'already there', error: 'failed', cancelled: 'cancelled' };
   const rowHtml = it => `<div class="idl-row ${it.state === 'done' || it.state === 'exists' ? 'ok' : it.state === 'error' || it.state === 'nf' ? 'bad' : it.state === 'cancelled' ? 'skip' : 'wait'}" data-i="${it.i}" title="${esc(it.err || '')}">` +
     `<span class="n">${it.i + 1}.</span><span class="a">${esc(it.artist ? it.artist + ' - ' : '')}${esc(it.title)}</span>` +
     `<span class="b">${it.state === 'downloading' ? `<span class="idl-bar"><i style="width:${it.pct}%"></i></span> ${it.pct}%` : esc(it.err && it.state === 'error' ? 'failed: ' + it.err : STATE[it.state] || '')}</span></div>`;
@@ -303,6 +342,7 @@ async function downloadSongs(tracks, name = '') {
     return [n('done') && `${n('done')} saved`, n('exists') && `${n('exists')} already there`, n('nf') && `${n('nf')} not found`, n('error') && `${n('error')} failed`].filter(Boolean).join(', ');
   };
   showSet(); render();
+  for (const r of $$('[name=idlcov]', back)) { r.checked = r.value === LS.get('dlCover', 'spotify'); r.onchange = () => LS.set('dlCover', r.value); }
   for (const r of $$('[name=idlfmt]', back)) r.onchange = async () => { st.settings = await window.desktop.dl('set', { format: r.value }); };
   $('[data-m3u]', back).onchange = async e => { st.settings = await window.desktop.dl('set', { m3u: e.target.checked }); };
   $('[data-folder]', back).onclick = async () => { if (running) return; st.settings = await window.desktop.dl('pick-folder'); showSet(); };
@@ -353,16 +393,37 @@ async function downloadSongs(tracks, name = '') {
       };
       await Promise.all([look(), look()]);
       if (!running) { for (const it of items) if (it.state === 'find') it.state = ''; render(); goBtn.textContent = 'Download'; return say('Stopped.'); }
-      // 3. the download itself (downloads.js); "already there" songs are skipped quickly
       go = items.filter(it => it.id && it.state !== 'nf');
       if (!go.length) throw new Error('none of the songs were found on YouTube Music');
+      // 3. the covers (Download's Cover choice)
+      const mode = LS.get('dlCover', 'spotify');
+      let noSpotify = false, notFound = 0;
+      if (mode === 'youtube') for (const it of go) it.cover = `https://i.ytimg.com/vi/${it.id}/maxresdefault.jpg`;
+      else {
+        go.forEach(it => { it.state = 'cover'; }); render();
+        let k = 0;
+        const cov = async () => {
+          while (running && k < go.length) {
+            const it = go[k++];
+            const v = noSpotify ? null : await idlSpotifyCover(it.t, it.title, it.artist, it.dur);
+            if (v === null) noSpotify = true; else if (!v) notFound++;
+            it.cover = v || idlCover(it.t);   // (not found: YouTube Music's own album picture)
+            it.state = ''; renderRow(it);
+          }
+        };
+        await Promise.all([cov(), cov()]);
+        if (!running) { go.forEach(it => { it.state = ''; }); render(); goBtn.textContent = 'Download'; return say('Stopped.'); }
+      }
+      // 4. the download itself (downloads.js); "already there" songs are skipped quickly
       go.forEach(it => { it.state = 'queued'; it.err = ''; it.pct = 0; }); render();
-      const r = await window.desktop.dl('start', { name, items: go.map(it => ({ id: it.id, title: it.title, artist: it.artist, album: it.album, dur: it.dur, n: it.i + 1, cover: idlCover(it.t) })) });
+      if (noSpotify) say("Spotify covers need Soranix's Spotify web session (Spotify sign-in): YouTube Music's pictures are used.");
+      else if (notFound) say(`${notFound} not found on Spotify: YouTube Music's picture is used for ${notFound === 1 ? 'it' : 'those'}.`);
+      const r = await window.desktop.dl('start', { name, items: go.map(it => ({ id: it.id, title: it.title, artist: it.artist, album: it.album, dur: it.dur, n: it.i + 1, cover: it.cover || idlCover(it.t) })) });
       job = r.job;
       for (const m of early.splice(0)) onDl(m);
     } catch (e) {
       running = false; job = 0; goBtn.textContent = 'Download';
-      for (const it of items) if (it.state === 'find' || it.state === 'queued') it.state = '';
+      for (const it of items) if (['find', 'cover', 'queued'].includes(it.state)) it.state = '';
       render(); say(err(e), true);
     }
   };
