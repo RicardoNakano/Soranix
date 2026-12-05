@@ -850,6 +850,11 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .idl-bar{display:inline-block;width:90px;height:7px;border:1px solid #2a2c3c;vertical-align:middle;background:#0a0b12}
 .idl-bar i{display:block;height:100%;background:var(--g)}
 .idl-msg:empty{display:none}
+.idl-dl .idl-row{grid-template-columns:auto auto minmax(0,1fr) minmax(0,1fr);align-items:center}
+.idl-ck{margin:0;width:12px;height:12px;cursor:pointer}
+.idl-ck:disabled{cursor:default}
+.idl-all{display:flex;gap:6px;align-items:center;margin-bottom:-5px;padding-left:9px;color:#c8cad8;font:11px var(--font);cursor:pointer}
+.idl-all input{margin:0}
 .idl-msg.bad{color:#ff6a6a}
 /* About Soranix: tabs, then one page at a time in a fixed-size box */
 .dlg.wide.about-dlg{width:560px}

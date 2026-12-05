@@ -297,8 +297,7 @@ async function idlSpotifyCover(t, title, artist, dur) {
 // without Go+: those are looked up on YouTube Music like Spotify songs)
 const idlGoPlus = t => t.mvt === 'SNIP' || / \(Go\+\)$/.test(t.name || '');
 const idlScPage = t => (svcOfRow(t) === 'sc' && !idlGoPlus(t) && /^\/[^/]+\/[^/]+/.test(t.url || '') ? 'https://soundcloud.com' + t.url : '');
-// auto: start right away (the library's download button)
-async function downloadSongs(tracks, name = '', auto = false) {
+async function downloadSongs(tracks, name = '') {
   if (!window.desktop?.dl) return showMsg('DOWNLOADING NEEDS THE DESKTOP APP', 2000);
   tracks = (tracks || []).filter(t => t && t.type !== 'episode' && !t.episode);
   if (!tracks.length) return showMsg('NO SONGS TO DOWNLOAD', 1500);
@@ -306,7 +305,7 @@ async function downloadSongs(tracks, name = '', auto = false) {
   let st;
   try { st = await window.desktop.dl('status'); } catch (e) { return showMsg('DOWNLOADS: ' + e.message.toUpperCase(), 2500); }
   const items = tracks.map((t, i) => ({ t, i, title: (t.name || '').replace(/ \(Go\+\)$/, ''), artist: idlArtist(t), album: idlAlbum(t), dur: t.dur || t.duration_ms || 0,
-    id: t.idlId || (svcOfRow(t) === 'yt' ? t.id : ''), sc: t.idlId ? '' : idlScPage(t), state: '', pct: 0, err: '' }));
+    id: t.idlId || (svcOfRow(t) === 'yt' ? t.id : ''), sc: t.idlId ? '' : idlScPage(t), on: true, state: '', pct: 0, err: '' }));
   const w = idlWindow('idl-dl', 'Download songs',
     `<div class="idl-where"><span>${esc(songs(items.length))}${name ? ` from <b>${esc(name)}</b>` : ''} to</span><span class="idl-folder"></span>` +
     `<button class="btn sm" data-folder>Change...</button><button class="btn sm" data-open>Open folder</button></div>` +
@@ -316,6 +315,7 @@ async function downloadSongs(tracks, name = '', auto = false) {
     `<div class="idl-opts"><span>Cover:</span><label title="The album's cover, found on Spotify (for songs not from Spotify: one search each, kept for 30 days)"><input type="radio" name="idlcov" value="spotify"> Album cover from Spotify</label>` +
     `<label title="The video's thumbnail picture (its middle square)"><input type="radio" name="idlcov" value="youtube"> YouTube thumbnail</label></div>` +
     `<div class="dlg-note idl-tool"></div>` +
+    `<label class="idl-all"><input type="checkbox" data-all checked> <span>All</span></label>` +
     `<div class="idl-list"></div>` +
     `<div class="dlg-note idl-msg"></div>` +
     `<div class="dlg-note">For your own personal use. You're responsible for following YouTube's terms and the copyright law where you live.</div>` +
@@ -337,10 +337,17 @@ async function downloadSongs(tracks, name = '', auto = false) {
     upBtn.hidden = !st.ytdlp;
   };
   const STATE = { '': '', find: 'looking up...', cover: 'finding cover...', nf: 'not on YouTube Music', queued: 'waiting', downloading: '', tagging: 'tagging...', done: 'saved', exists: 'already there', error: 'failed', cancelled: 'cancelled' };
-  const rowHtml = it => `<div class="idl-row ${it.state === 'done' || it.state === 'exists' ? 'ok' : it.state === 'error' || it.state === 'nf' ? 'bad' : it.state === 'cancelled' ? 'skip' : 'wait'}" data-i="${it.i}" title="${esc(it.err || '')}">` +
-    `<span class="n">${it.i + 1}.</span><span class="a">${esc(it.artist ? it.artist + ' - ' : '')}${esc(it.title)}</span>` +
+  // each song has a box: only the ticked ones are downloaded (all ticked at first)
+  const rowHtml = it => `<div class="idl-row ${!it.on ? 'skip' : it.state === 'done' || it.state === 'exists' ? 'ok' : it.state === 'error' || it.state === 'nf' ? 'bad' : it.state === 'cancelled' ? 'skip' : 'wait'}" data-i="${it.i}" title="${esc(it.err || '')}">` +
+    `<input type="checkbox" class="idl-ck" ${it.on ? 'checked' : ''} ${running ? 'disabled' : ''} title="Download this song"><span class="n">${it.i + 1}.</span><span class="a">${esc(it.artist ? it.artist + ' - ' : '')}${esc(it.title)}</span>` +
     `<span class="b">${it.state === 'downloading' ? `<span class="idl-bar"><i style="width:${it.pct}%"></i></span> ${it.pct}%` : esc(it.err && it.state === 'error' ? 'failed: ' + it.err : STATE[it.state] || '')}</span></div>`;
-  const render = () => { list.innerHTML = items.map(rowHtml).join(''); };
+  const ticks = () => {
+    const n = items.filter(it => it.on).length, all = $('[data-all]', back);
+    all.checked = n === items.length; all.indeterminate = n > 0 && n < items.length; all.disabled = running;
+    $('.idl-all span', back).textContent = `All (${n} of ${items.length} ticked)`;
+    if (!running) { goBtn.disabled = !n; goBtn.textContent = n === items.length ? 'Download' : `Download ${n}`; }
+  };
+  const render = () => { list.innerHTML = items.map(rowHtml).join(''); ticks(); };
   const renderRow = it => { const el = $(`.idl-row[data-i="${it.i}"]`, list); if (el) el.outerHTML = rowHtml(it); };
   const summary = () => {
     const n = k => items.filter(it => it.state === k).length;
@@ -363,7 +370,7 @@ async function downloadSongs(tracks, name = '', auto = false) {
     }
     if (m.type === 'end') {
       running = false; job = 0;
-      goBtn.textContent = 'Download'; goBtn.disabled = false;
+      render();
       say((m.cancelled ? 'Stopped. ' : 'Finished: ') + (summary() || 'nothing saved') + (m.m3u ? `, playlist ${m.m3u}` : '') + '.');
       if (!back.isConnected) IDL.onDl.delete(onDl);
       if (!back.isConnected) showMsg(m.cancelled ? 'DOWNLOAD STOPPED' : 'DOWNLOAD FINISHED: ' + summary().toUpperCase(), 3000);
@@ -385,7 +392,7 @@ async function downloadSongs(tracks, name = '', auto = false) {
       // 1. yt-dlp and ffmpeg (first time only)
       if (st.need.ytdlp || st.need.ffmpeg) { say('Getting the download tools (once)...'); st = await window.desktop.dl('install'); showSet(); say(''); }
       // 2. songs not from YouTube Music: looked up there first
-      for (const it of items) if (!it.id && !it.sc && it.state !== 'nf') it.state = 'find';
+      for (const it of items) if (it.on && !it.id && !it.sc && it.state !== 'nf') it.state = 'find';
       render();
       let next = 0;
       const look = async () => {
@@ -397,8 +404,8 @@ async function downloadSongs(tracks, name = '', auto = false) {
         }
       };
       await Promise.all([look(), look()]);
-      if (!running) { for (const it of items) if (it.state === 'find') it.state = ''; render(); goBtn.textContent = 'Download'; return say('Stopped.'); }
-      go = items.filter(it => (it.id || it.sc) && it.state !== 'nf');
+      if (!running) { for (const it of items) if (it.state === 'find') it.state = ''; render(); return say('Stopped.'); }
+      go = items.filter(it => it.on && (it.id || it.sc) && it.state !== 'nf');
       if (!go.length) throw new Error('none of the songs were found on YouTube Music');
       // 3. the covers (Download's Cover choice)
       const mode = LS.get('dlCover', 'spotify');
@@ -418,7 +425,7 @@ async function downloadSongs(tracks, name = '', auto = false) {
           }
         };
         await Promise.all([cov(), cov()]);
-        if (!running) { go.forEach(it => { it.state = ''; }); render(); goBtn.textContent = 'Download'; return say('Stopped.'); }
+        if (!running) { go.forEach(it => { it.state = ''; }); render(); return say('Stopped.'); }
       }
       // 4. the download itself (downloads.js); "already there" songs are skipped quickly
       go.forEach(it => { it.state = 'queued'; it.err = ''; it.pct = 0; }); render();
@@ -434,14 +441,19 @@ async function downloadSongs(tracks, name = '', auto = false) {
     }
   };
   $('[data-c]', back).onclick = () => w.close();
-  if (auto) goBtn.click();
+  // ticking and unticking songs (before Download is pressed)
+  list.addEventListener('change', e => {
+    const ck = e.target.closest('.idl-ck'); if (!ck || running) return;
+    const it = items[+ck.closest('.idl-row').dataset.i]; it.on = ck.checked; renderRow(it); ticks();
+  });
+  $('[data-all]', back).onchange = e => { if (running) return; for (const it of items) it.on = e.target.checked; render(); };
   // closing the window doesn't stop a download: it goes on, and says when it's finished
   w.onClose = () => { if (!running) IDL.onDl.delete(onDl); else showMsg('DOWNLOADING IN THE BACKGROUND...', 2000); };
 }
 
 /* ------------------------------------------------------------------ the library's download button
    (next to Now Playing, on any list of songs: a playlist, an album, Liked...): every song of the
-   list, all its pages, into a folder named after it, started right away */
+   list, all its pages, into a folder named after it. You untick what you don't want, then press Download. */
 async function downloadView() {
   const v = L.view; if (!v) return;
   const btn = $('#lib-dl'); if (btn) btn.disabled = true;
@@ -452,7 +464,7 @@ async function downloadView() {
     }
     const rows = v.rows.filter(r => r?.type === 'track');
     if (!rows.length) return showMsg('NO SONGS IN THIS LIST', 1500);
-    downloadSongs(rows, v.title || 'Soranix', true);
+    downloadSongs(rows, v.title || 'Soranix');
   } finally { if (btn) btn.disabled = false; }
 }
 
