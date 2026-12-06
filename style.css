@@ -298,7 +298,7 @@ input:not([type]):focus{box-shadow:inset 0 0 0 1px #0a0}
 .np-tabs .np-dl + .lcdtag{margin-left:0}
 /* the library's download button, left of Now Playing */
 .lib-dl{margin-left:auto;width:24px;height:22px;font-size:14px;line-height:20px;padding:0}
-.lib-dl + .lyr-btn{margin-left:6px}
+.lib-dl + .lyr-btn{margin-left:2px}
 .lib-dl:disabled{opacity:.5;cursor:progress}
 .npbtn{display:flex;align-items:center;gap:5px;height:20px;padding:0 9px 0 6px;cursor:pointer;
   font:bold 11px/18px var(--font);color:#e6e8f2;border:1px solid #000;
