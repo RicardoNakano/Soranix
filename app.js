@@ -791,6 +791,7 @@ function renderMyLists() {
     : l.songs.map((s, i) => `<div class="mx-song svc-${svcOfRow(s)}${i === MXV.song ? ' sel' : ''}" data-i="${i}" title="${esc(s.artist)} - ${esc(s.name)}">` +
       `<span class="t">${i + 1}. ${esc(s.artist)} - ${esc(s.name)}</span><span class="d">${fmt(s.dur)}</span></div>`).join('');
   for (const id of ['mx-play', 'mx-add', 'mx-ren', 'mx-del']) $('#' + id).disabled = !l;
+  if ($('#mx-dlico')) $('#mx-dlico').disabled = !l?.songs.length;
   $('#mx-save').disabled = !S.pl.length;
 }
 function mixToPlaylist(l, play, from = 0) {

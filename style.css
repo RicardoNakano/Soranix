@@ -783,6 +783,10 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .mx-main{flex:1;display:flex;gap:6px;min-height:0}
 .mx-lists{width:190px;flex:none;overflow:auto;background:#000;border:1px solid #000}
 .mx-right{flex:1;display:flex;flex-direction:column;min-width:0;gap:4px}
+.mx-headrow{display:flex;align-items:center;gap:6px;min-width:0}
+.mx-headrow .mx-head{flex:1;min-width:0}
+.mx-dlico{width:22px;height:20px;font-size:13px;line-height:18px;padding:0}
+.mx-dlico:disabled{opacity:.35;cursor:default}
 .mx-head{color:#e6e8f2;font:bold 12px/18px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mx-songs{flex:1;overflow:auto;background:#000;border:1px solid #000}
 .mx-list{display:flex;align-items:center;gap:6px;padding:3px 6px;cursor:default;color:#d6d8e6;font:12px/16px var(--font)}
