@@ -182,7 +182,7 @@
       <div class="mx-main">
         <div class="mx-lists" id="mx-lists"></div>
         <div class="mx-right">
-          <div class="mx-head" id="mx-head"></div>
+          <div class="mx-headrow"><div class="mx-head" id="mx-head"></div><button class="np-dl mx-dlico" id="mx-dlico" title="Download this list's songs as audio files">&#x2913;</button></div>
           <div class="mx-songs" id="mx-songs"></div>
         </div>
       </div>
@@ -193,6 +193,8 @@
         <button class="btn sm" id="mx-add" title="Add this list to the end of the playlist window">Add to playlist window</button>
         <button class="btn sm" id="mx-ren">Rename</button>
         <button class="btn sm" id="mx-del">Delete</button>
+        <button class="btn sm" id="mx-imp" title="Make a list from a playlist file (CSV from TuneMyMusic, Exportify and the like): each song is found on YouTube Music">Import...</button>
+        <button class="btn sm" id="mx-dl" title="Save this list's songs as audio files (M4A or MP3) on this PC">Download...</button>
         <span class="mx-note">Spotify songs green, YouTube Music red. Drag songs here from the library.</span>
       </div>
     </div>
@@ -255,6 +257,7 @@
         <span class="npbtn" id="np-cover" title="Show / hide the cover art"><i></i>Cover art</span>
         <span class="npbtn" id="np-lyr" title="Show / hide the lyrics"><i></i>Lyrics</span>
         <span class="npbtn" id="np-video" title="Show the music video instead of the cover (YouTube Music)"><i></i>Video</span>
+        <span class="np-dl" id="np-dl" title="Download this song as an audio file (M4A or MP3)">&#x2913;</span>
         <span class="lcdtag" id="lyr-mode"></span>
       </div>
       <div class="np-art" id="np-art"><img id="np-img" alt=""><img id="np-vid" alt=""></div>
@@ -312,5 +315,6 @@
 <script src="skin.js"></script>
 <script src="versions.js"></script>
 <script src="app.js"></script>
+<script src="import-dl.js"></script>
 </body>
 </html>

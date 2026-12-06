@@ -65,6 +65,9 @@ contextBridge.exposeInMainWorld('desktop', {
   // music links (and their notification), send spotify: links to Soranix (on / off)
   resolveLink: url => ipcRenderer.invoke('resolve-link', url),
   lrclibPublish: d => ipcRenderer.invoke('lrclib-publish', d),   // Search lyrics > Upload lyrics
+  // Download songs (downloads.js): dl('status' | 'install' | 'set' | 'pick-folder' | 'open' | 'start' | 'cancel', arg)
+  dl: (fn, arg) => ipcRenderer.invoke('dl', fn, arg),
+  onDl: cb => ipcRenderer.on('dl-event', (_e, m) => cb(m)),
   startLink: () => ipcRenderer.invoke('start-link'),
   linkWatch: on => ipcRenderer.invoke('link-watch', !!on),
   linkNotify: (title, body, text) => ipcRenderer.invoke('link-notify', title, body, text),

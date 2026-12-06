@@ -50,7 +50,7 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp',
 };
 // only the app's own files are served (never node_modules or anything else in the folder)
-const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'skin.js', 'versions.js', 'style.css', 'manifest.json']);
+const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'import-dl.js', 'skin.js', 'versions.js', 'style.css', 'manifest.json']);
 const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel);
 // where updates come from (GitHub releases of this repository, nothing else)
 const REPO = 'mixooo/Soranix';
@@ -1489,6 +1489,8 @@ app.whenReady().then(async () => {
     const j = await r.json().catch(() => ({}));
     throw new Error(j.message || 'LRCLIB answered ' + r.status);
   });
+  // Download songs as audio files (yt-dlp + ffmpeg, fetched on first use): see downloads.js
+  require('./downloads.js')({ ipcMain, app, shell, getWin: () => win });
   // the link Soranix was started with (asked for once, when the player is ready)
   ipcMain.handle('start-link', () => { const l = startLink; startLink = ''; return l; });
   // Settings > Links > Play copied links: a new music link copied in another app (Discord,

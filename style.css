@@ -290,6 +290,16 @@ input:not([type]):focus{box-shadow:inset 0 0 0 1px #0a0}
 /* ---------------- now playing window ---------------- */
 .np-tabs{display:flex;align-items:center;gap:4px}
 .np-tabs .lcdtag{margin-left:auto}
+/* Download icon (import-dl.js): just left of SYNCED / TEXT, at the right end */
+.np-dl{flex:none;background:#000;color:var(--g);font:bold 12px/16px var(--mono);width:18px;text-align:center;border:1px solid #000;box-shadow:1px 1px 0 var(--hi);cursor:pointer}
+.np-dl:hover{color:#fff}
+.np-dl:active{box-shadow:inset 1px 1px 0 #333}
+.np-tabs .np-dl{margin-left:auto}
+.np-tabs .np-dl + .lcdtag{margin-left:0}
+/* the library's download button, left of Now Playing */
+.lib-dl{margin-left:auto;width:24px;height:22px;font-size:14px;line-height:20px;padding:0}
+.lib-dl + .lyr-btn{margin-left:2px}
+.lib-dl:disabled{opacity:.5;cursor:progress}
 .npbtn{display:flex;align-items:center;gap:5px;height:20px;padding:0 9px 0 6px;cursor:pointer;
   font:bold 11px/18px var(--font);color:#e6e8f2;border:1px solid #000;
   background:linear-gradient(#5b5e78,#34364a);box-shadow:inset 1px 1px 0 #8a8daa}
@@ -773,6 +783,10 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .mx-main{flex:1;display:flex;gap:6px;min-height:0}
 .mx-lists{width:190px;flex:none;overflow:auto;background:#000;border:1px solid #000}
 .mx-right{flex:1;display:flex;flex-direction:column;min-width:0;gap:4px}
+.mx-headrow{display:flex;align-items:center;gap:6px;min-width:0}
+.mx-headrow .mx-head{flex:1;min-width:0}
+.mx-dlico{width:22px;height:20px;font-size:13px;line-height:18px;padding:0}
+.mx-dlico:disabled{opacity:.35;cursor:default}
 .mx-head{color:#e6e8f2;font:bold 12px/18px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mx-songs{flex:1;overflow:auto;background:#000;border:1px solid #000}
 .mx-list{display:flex;align-items:center;gap:6px;padding:3px 6px;cursor:default;color:#d6d8e6;font:12px/16px var(--font)}
@@ -819,6 +833,35 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .lyru-msg:empty{display:none}
 .lyru-msg.bad{color:#ff6a6a}
 .lyru-dlg.busy .dlg-body{cursor:progress}
+/* Import playlist and Download songs (import-dl.js): a list of songs, each with its state on the right */
+.dlg.wide.idl-dlg{width:620px}
+.idl-tools,.idl-where,.idl-opts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:#c8cad8;font:11px var(--font)}
+.idl-pick{max-width:220px}
+.idl-count{margin-left:auto;color:#9aa0c4}
+.idl-folder{flex:1;min-width:0;color:var(--g);font:11px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.idl-opts label{display:flex;gap:4px;align-items:center}
+.idl-opts label[hidden]{display:none}
+.idl-list{background:#000;border:1px solid #000;box-shadow:1px 1px 0 var(--hi);height:300px;overflow-y:auto}
+.idl-empty{color:#8a8ea8;padding:12px;font:12px/1.5 var(--font);text-align:center}
+.idl-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);column-gap:8px;padding:2px 8px;font:11px/17px var(--font);border-bottom:1px solid #12131c;cursor:default;color:#c8cad8}
+.idl-imp .idl-row{cursor:pointer}
+.idl-imp .idl-row:hover{background:#1a1c2c}
+.idl-row .n{color:#6a6e8c;font-family:var(--mono);min-width:3.5ch;text-align:right}
+.idl-row .a,.idl-row .b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.idl-row i{font-style:normal;color:#8a8ea8;font-family:var(--mono)}
+.idl-row b{font-weight:normal;font-size:9px;padding:0 3px;border:1px solid currentColor}
+.idl-row.ok .b{color:#3f3}.idl-row.maybe .b{color:#e0c040}.idl-row.bad .b{color:#ff6a6a}.idl-row.skip{opacity:.45}.idl-row.wait .b{color:#9aa0c4}
+.idl-bar{display:inline-block;width:90px;height:7px;border:1px solid #2a2c3c;vertical-align:middle;background:#0a0b12}
+.idl-bar i{display:block;height:100%;background:var(--g)}
+.idl-msg:empty{display:none}
+.idl-dl .idl-row{grid-template-columns:auto auto 22px minmax(0,1fr) minmax(0,1fr);align-items:center}
+.idl-art{width:22px;height:22px;background:#1a1c2c;overflow:hidden}
+.idl-art img{width:100%;height:100%;object-fit:cover;display:block}
+.idl-ck{margin:0;width:12px;height:12px;cursor:pointer}
+.idl-ck:disabled{cursor:default}
+.idl-all{display:flex;gap:6px;align-items:center;margin-bottom:-5px;padding-left:9px;color:#c8cad8;font:11px var(--font);cursor:pointer}
+.idl-all input{margin:0}
+.idl-msg.bad{color:#ff6a6a}
 /* About Soranix: tabs, then one page at a time in a fixed-size box */
 .dlg.wide.about-dlg{width:560px}
 .about-tabs{display:flex;gap:2px;border-bottom:1px solid var(--lo);margin-bottom:-4px}
