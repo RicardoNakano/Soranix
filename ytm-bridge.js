@@ -143,7 +143,13 @@ if (!window.__sx) window.__sx = (() => {
       return list.find(s => s.title.toLowerCase().includes(t)) || list[0] || null;
     },
     play() { P()?.playVideo(); }, pause() { P()?.pauseVideo(); },
-    seek(ms) { P()?.seekTo(ms / 1000, true); }, vol(v) { P()?.setVolume(v); P()?.unMute?.(); },
+    seek(ms) { P()?.seekTo(ms / 1000, true); },
+    // volume 0 is muted: YouTube's player turns "0 then unmute" back into 5, which can be heard
+    vol(v) {
+      v = Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+      if (!v) { P()?.mute?.(); const el = V(); if (el) el.muted = true; return; }
+      P()?.setVolume(v); P()?.unMute?.(); const el = V(); if (el) el.muted = false;
+    },
     next() { P()?.nextVideo(); }, prev() { P()?.previousVideo(); },
     load(id, startMs) { P()?.loadVideoById(String(id), (Number(startMs) || 0) / 1000); },
     // get a song ready without playing it (a mixed playlist switching over in a moment)

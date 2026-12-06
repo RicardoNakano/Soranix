@@ -409,7 +409,8 @@ function setupMain() {
     S.seeking = false;
     if (S.track && S.player) { const ms = f * S.dur; S.player.seek(ms); S.pos = ms; S.ts = performance.now(); }
   });
-  $('#marquee').onclick = () => showWin('pl', true);
+  // the scrolling title: the playing song's details (right-click: the song menu)
+  $('#marquee').onclick = () => showSongInfo();
 }
 /* custom horizontal sliders (volume, balance, position bar) */
 const THUMB = { vol: [68, 14], bal: [30, 14], seek: [248, 29], mvol: [52, 0], mseek: [269, 0] };
@@ -833,6 +834,9 @@ function setupMyLists() {
   });
   // drag songs from the library (table rows, Discover covers) onto a list, its songs or the playlist window
   const pickDrag = e => {
+    // (a song in Up Next or the Queue window)
+    const ur = e.target.closest('#upn-list .upn-row, #qu-list .upn-row');
+    if (ur) { const t = (ur.closest('#qu-list') ? QU.items : UPN.items)[+ur.dataset.i]; return t?.uri && !t.episode ? [{ type: 'track', ...t }] : null; }
     const tr = e.target.closest('#grid tbody tr[data-i]'), card = e.target.closest('#cards .ytcard');
     const i = +(tr || card)?.dataset.i; if (Number.isNaN(i)) return null;
     const v = L.view; if (!v) return null;
@@ -851,6 +855,32 @@ function setupMyLists() {
     el.addEventListener('dragleave', () => el.classList.remove('drop-on'));
     el.addEventListener('drop', e => { if (!DRAG) return; e.preventDefault(); el.classList.remove('drop-on'); const t = DRAG; DRAG = null; onDrop(t, e); });
   };
+  // a song dropped on one of your own playlists in the library list goes there (Spotify: one
+  // request); a song from another service is refused
+  const treePl = e => {
+    const n = e.target.closest('#tree .node[data-id^="pl:"], #tree .node[data-id^="ytpl:"]'); if (!n) return null;
+    const id = n.dataset.id;
+    if (id.startsWith('pl:')) { const p = plById(id.slice(3)); return p && S.me && (p.ownerId === S.me.id || p.collab) ? { n, p, svc: 'sp' } : null; }
+    const p = YT.on && YT.signedIn && YT.playlists.find(x => 'ytpl:' + x.id === id);
+    return p && (YT.svc !== 'sc' || p.own) ? { n, p, svc: W().row } : null;
+  };
+  const tree = $('#tree');
+  const treeOff = () => $$('#tree .drop-on').forEach(x => x.classList.toggle('drop-on', false));
+  tree.addEventListener('dragover', e => {
+    treeOff();
+    const hit = DRAG && treePl(e); if (!hit) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; hit.n.classList.add('drop-on');
+  });
+  tree.addEventListener('dragleave', e => { if (!tree.contains(e.relatedTarget)) treeOff(); });
+  tree.addEventListener('drop', e => {
+    const hit = DRAG && treePl(e); if (!hit) return;
+    e.preventDefault(); treeOff();
+    const t = DRAG; DRAG = null;
+    const ok = t.filter(x => svcOfRow(x) === hit.svc);
+    const name = { sp: 'SPOTIFY', yt: 'YOUTUBE MUSIC', sc: 'SOUNDCLOUD' };
+    if (!ok.length) return showMsg('THAT SONG IS FROM ' + name[svcOfRow(t[0])] + ': IT CAN ONLY GO IN A ' + name[svcOfRow(t[0])] + ' PLAYLIST', 3500);
+    if (hit.svc === 'sp') addToPlaylist(ok, hit.p); else webAddToPlaylist(ok, hit.p);
+  });
   dropZone($('#pllist'), t => { const n = plAdd(t, false); showMsg(`ADDED ${songs(n).toUpperCase()} TO THE PLAYLIST WINDOW`, 1800); });
   dropZone(songsBox, async t => { let l = mixById(MXV.sel); if (!l) { l = await mixNew(t); if (l) { MXV.sel = l.id; renderMyLists(); } return; } mixAdd(l, t); renderMyLists(); });
   dropZone($('#mx-lists'), (t, e) => { const it = e.target.closest('.mx-list'); const l = it ? mixById(it.dataset.id) : mixById(MXV.sel); if (l) { mixAdd(l, t); MXV.sel = l.id; renderMyLists(); } });
@@ -4899,7 +4929,7 @@ function renderUpNext() {
   if (!S.me && !YT.on) { box.innerHTML = LS.get('token') ? '' : '<div class="upn-empty">Connect Spotify to see what plays next.</div>'; setPx($('#upn-count'), ''); return; }
   if (!UPN.items.length) { box.innerHTML = '<div class="upn-empty">Nothing coming up yet.<br>Play something, or right-click a song &gt; Add to queue.</div>'; setPx($('#upn-count'), '0 NEXT'); return; }
   box.innerHTML = UPN.items.map((t, i) =>
-    `<div class="upn-row" data-i="${i}" title="${esc(t.artist)} - ${esc(t.name)}">` +
+    `<div class="upn-row" draggable="true" data-i="${i}" title="${esc(t.artist)} - ${esc(t.name)}">` +
     (t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : '<span class="upn-noimg">\u266A</span>') +
     `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmt(t.dur)}</span></div>`).join('');
   setPx($('#upn-count'), `${UPN.items.length} NEXT`);
@@ -4968,7 +4998,7 @@ function renderQueue() {
   }
   const total = QU.items.reduce((a, t) => a + (t.dur || 0), 0);
   box.innerHTML = QU.items.map((t, i) =>
-    `<div class="upn-row" data-i="${i}" title="${esc(t.artist)} - ${esc(t.name)}">` +
+    `<div class="upn-row" draggable="true" data-i="${i}" title="${esc(t.artist)} - ${esc(t.name)}">` +
     (t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : '<span class="upn-noimg">\u266A</span>') +
     `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmt(t.dur)}</span></div>`).join('');
   setPx($('#qu-count'), `${QU.items.length} QUEUED ${fmt(total)}`);
@@ -5900,6 +5930,26 @@ function visMenu(e) {
 async function showSongInfo() {
   const t = S.track;
   if (!t) return showMsg('NOTHING IS PLAYING', 1500);
+  // YouTube Music / SoundCloud: what the player knows (no requests), with the song's own link
+  if (svcOfRow(t) !== 'sp') {
+    const row = S.now.find(x => x.id === t.id) || QU.items.find(x => x.id === t.id) || t;
+    const svc = svcOfRow(t) === 'yt' ? 'YouTube Music' : 'SoundCloud';
+    const link = await songLinkOf({ ...row, uri: t.uri, id: t.id }).catch(() => '');
+    const cover = (t.album?.images || []).reduce((m, i) => (!m || (i.width || 0) > (m.width || 0) ? i : m), null)?.url || row.imgLarge || row.img || '';
+    const album = (typeof row.album === 'string' ? row.album : row.album?.name) || t.album?.name || '';
+    const kind = svcOfRow(t) === 'yt' ? ({ OMV: 'Music video', UGC: 'Video', ATV: 'Song' }[String(row.mvt || '').replace('MUSIC_VIDEO_TYPE_', '')] || '') : (/ \(Go\+\)$/.test(row.name || '') ? 'Go+ song (30-second preview)' : 'Song');
+    const lines = [
+      t.name,
+      (t.artists || []).map(a => a.name).join(', ') || row.artist || '',
+      '',
+      album ? 'Album:      ' + album : null,
+      kind ? 'Type:       ' + kind : null,
+      'Length:     ' + fmt(t.duration_ms || row.dur || S.dur),
+      'Service:    ' + svc,
+      link ? 'Link:       ' + link : null,
+    ].filter(x => x !== null);
+    return winAlert(lines.join('\n'), { title: 'SONG INFO', ok: 'Close', cover, wide: true });
+  }
   const id = t.id || idOf(t.uri);
   let d = null;
   // a song's details never change: ask Spotify once, then keep them
