@@ -1,16 +1,24 @@
 ## What's new
 
-**YouTube Music: Google sign-in works again**
-- Google had started refusing the sign-in ("Couldn't sign you in: This browser or app may not be secure"). Soranix now signs in the way Google expects, so your Liked music and playlists are back. SoundCloud's sign-in is unchanged.
+**Import playlists**
+- My lists > **Import...**: open a playlist file (CSV from TuneMyMusic, Exportify, Soundiiz and the like). Soranix finds each song on YouTube Music and marks it green (sure), yellow (likely) or red (not found). Click a song to pick another result or skip it.
+- **Save as my list** makes a mixed playlist from it, or **Download...** saves the songs.
 
-**More search results on YouTube Music and SoundCloud**
-- **More** under the search results now loads the next page of songs, videos, albums, artists or playlists, again and again (up to 500).
+**Download songs**
+- Right-click songs or a playlist > **Download...**, or press **⤓**: next to Now Playing in the library (the whole open list), next to SYNCED in Now Playing (the playing song), or in My playlists.
+- Every song is listed with its cover and a checkbox. Untick what you don't want, then press **Download**.
+- M4A or MP3, with title, artist, album and cover, in a folder named after the playlist, plus an optional .m3u8 playlist file. Songs already there are skipped.
+- Pick the cover: the album cover from Spotify, or the YouTube thumbnail.
+- SoundCloud songs download straight from SoundCloud.
+- The download tools (yt-dlp and ffmpeg) are fetched the first time you download, from their official releases, and checked before use.
 
-**Minimize and close work like any other app**
-- Minimize keeps Soranix on the taskbar. (It used to vanish to the tray.)
-- Minimizing a second time no longer leaves the player stuck on screen.
-- After a minimize, Soranix no longer stays on top of every other app when you Alt-Tab away.
-- The X button and Alt+F4 keep Soranix playing in the tray. Right-click the tray icon for Show, Play / Pause, Next, Previous and **Quit Soranix**. Settings > **Close to tray** turns this off, so X quits.
+**Drag songs into your playlists**
+- Drag a song from Up Next or the Queue onto one of your own playlists in the library list to add it there. Spotify songs go into Spotify playlists, YouTube Music songs into YouTube Music playlists, and SoundCloud songs into SoundCloud playlists.
 
-**Update notice right away**
-- Soranix now checks for a new version 8 seconds after it starts, and asks every time you start it, even if you pressed Later before.
+**Song info from the title**
+- Click the scrolling song title in the main window to see the song's info (for YouTube Music and SoundCloud songs too).
+
+**Fixes**
+- The visualizers and MilkDrop react only to Soranix's own sound, not to your browser or other apps.
+- YouTube Music is silent at volume 0.
+- Cleanup: the old Winampify launcher and the one-time moves of old Winampify settings are gone.

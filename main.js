@@ -292,13 +292,20 @@ app.whenReady().then(async () => {
     h['Access-Control-Expose-Headers'] = [cur ? cur + ', Retry-After' : 'Retry-After'];
     cb({ responseHeaders: h });
   });
-  // MilkDrop and the visualizer listen to what your PC is playing (Windows "loopback" capture).
+  // MilkDrop and the visualizer listen only to Soranix's own sound: the player page (Spotify's
+  // player and SoundCloud play there) or the hidden YouTube Music window, each captured on its own
+  // (Electron's capture of one window's sound), never what other apps play (a browser, a game...).
+  // The page says which one before asking (capture-target); the sound keeps playing as normal
+  // (local echo), the picture that comes with it is dropped at once, and no screen is captured.
   // Only Soranix's own page can ask, it never opens a picker, and the sound stays on this PC.
+  let capWhich = 'page', capYtm = () => null;
+  ipcMain.handle('capture-target', (_e, which) => { capWhich = which === 'ytm' ? 'ytm' : 'page'; return true; });
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     if (!String(request.securityOrigin || request.frame?.url || '').startsWith(ORIGIN)) return callback({});
-    desktopCapturer.getSources({ types: ['screen'] })
-      .then(sources => (sources[0] ? { video: sources[0], audio: 'loopback' } : {}), () => ({}))
-      .then(answer => { try { callback(answer); } catch {} });   // (it throws when the system refuses)
+    const w = capWhich === 'ytm' ? capYtm() : win;
+    capWhich = 'page';
+    const frame = w && !w.isDestroyed() ? w.webContents.mainFrame : null;
+    try { callback(frame ? { video: frame, audio: frame, enableLocalEcho: true } : {}); } catch {}   // (it throws when the window is gone)
   });
   try { await components.whenReady(); } catch (e) { console.error('Widevine component:', e); }
   try { await startServer(); }
@@ -735,6 +742,7 @@ app.whenReady().then(async () => {
   // the player page controls it through ytm-bridge.js. It has its own session, so the Google
   // login stays separate from everything else. It is only created when YouTube Music is used.
   let ytm = null, ytmLoggingIn = false, quitting = false;
+  capYtm = () => ytm;   // (the visualizers can listen to it: see capture-target)
   // A page can refuse to be closed ("Leave site?"): YouTube Music does while it plays, which
   // silently cancelled quitting and left it playing in the background. So these hidden
   // windows are destroyed outright (no asking) when Soranix quits.
