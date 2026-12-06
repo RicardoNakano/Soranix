@@ -4106,32 +4106,49 @@ async function showAbout(tab = 'about') {
 }
 
 /* ------------------------------------------------------------------ real sound for the visualizers
-   The desktop app listens to what the PC is playing (Windows loopback) and analyses it locally.
-   If Spotify's protected audio turns out to be silent in that capture, the visualizers fall back
-   to the simulated beat. */
-const AUD = { ctx: null, src: null, an: null, freq: null, time: null, tried: false, ok: false, heardAt: 0 };
-async function startAudioCapture() {
-  if (AUD.tried) return AUD.ok;
-  AUD.tried = true;
-  if (!window.desktop || !navigator.mediaDevices?.getDisplayMedia) return false;
+   The desktop app listens only to Soranix's own sound, never to other apps: this page (Spotify's
+   player and SoundCloud play here) and, while YouTube Music plays, the hidden YouTube Music
+   window (see capture-target in main.js). Both go into one analyser, locally. If nothing can be
+   heard, the visualizers fall back to the simulated beat. */
+const AUD = { ctx: null, src: null, mix: null, an: null, freq: null, time: null, tried: false, ok: false, heardAt: 0, srcs: {}, busy: {} };
+// listen to one of Soranix's windows: 'page' or 'ytm'
+async function audioListen(which) {
+  if (AUD.srcs[which] || AUD.busy[which]) return !!AUD.srcs[which];
+  AUD.busy[which] = true;
   try {
     // the sound as it is: in stereo and without the voice-call filters (echo cancelling, noise
     // suppression and automatic loudness, on by default, bend music out of shape)
     const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 };
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: raw })
-      .catch(() => navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }));
+    const ask = async audio => { await window.desktop.captureTarget?.(which); return navigator.mediaDevices.getDisplayMedia({ video: true, audio }); };
+    const stream = await ask(raw).catch(() => ask(true));
     for (const t of stream.getAudioTracks()) await t.applyConstraints(raw).catch(() => {});
     stream.getVideoTracks().forEach(t => t.stop()); // only the sound is used
     const tracks = stream.getAudioTracks();
     if (!tracks.length) throw new Error('no sound track');
-    AUD.ctx = new AudioContext();
-    AUD.src = AUD.ctx.createMediaStreamSource(new MediaStream(tracks));
-    AUD.an = AUD.ctx.createAnalyser(); AUD.an.fftSize = 2048; AUD.an.smoothingTimeConstant = 0.55;
-    AUD.src.connect(AUD.an); // analysed only, never played back
-    AUD.freq = new Uint8Array(AUD.an.frequencyBinCount); AUD.time = new Uint8Array(AUD.an.fftSize);
-    AUD.ok = true;
-    console.log('[audio] listening to system sound');
-  } catch (e) { console.log('[audio] system sound capture not available:', e.message); }
+    const src = AUD.ctx.createMediaStreamSource(new MediaStream(tracks));
+    src.connect(AUD.mix); // analysed only, never played back
+    AUD.srcs[which] = src;
+    // the window closed (YouTube Music's is closed when not needed): listened to again when it's back
+    tracks[0].addEventListener('ended', () => { if (AUD.srcs[which] === src) { src.disconnect(); delete AUD.srcs[which]; } });
+    console.log('[audio] listening to Soranix sound only:', which);
+  } catch (e) { console.log(`[audio] could not listen to ${which}:`, e.message); }
+  AUD.busy[which] = false;
+  return !!AUD.srcs[which];
+}
+async function startAudioCapture() {
+  if (AUD.tried) return AUD.ok;
+  AUD.tried = true;
+  if (!window.desktop?.captureTarget || !navigator.mediaDevices?.getDisplayMedia) return false;
+  AUD.ctx = new AudioContext();
+  // every window's sound goes into one node (AUD.src), which the analyser, MilkDrop and the lyrics listener use
+  AUD.mix = AUD.ctx.createGain();
+  AUD.an = AUD.ctx.createAnalyser(); AUD.an.fftSize = 2048; AUD.an.smoothingTimeConstant = 0.55;
+  AUD.mix.connect(AUD.an);
+  AUD.freq = new Uint8Array(AUD.an.frequencyBinCount); AUD.time = new Uint8Array(AUD.an.fftSize);
+  AUD.ok = await audioListen('page');
+  if (AUD.ok) AUD.src = AUD.mix;
+  // YouTube Music plays in its own window: listened to as well while it's the service
+  setInterval(() => { if (AUD.ok && YT.on && YT.svc === 'ytm' && !AUD.srcs.ytm) audioListen('ytm'); }, 3000);
   return AUD.ok;
 }
 /* true while the capture actually hears something (checked a few times a second) */

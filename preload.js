@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld('desktop', {
   lrclibPublish: d => ipcRenderer.invoke('lrclib-publish', d),   // Search lyrics > Upload lyrics
   // Download songs (downloads.js): dl('status' | 'install' | 'set' | 'pick-folder' | 'open' | 'start' | 'cancel', arg)
   dl: (fn, arg) => ipcRenderer.invoke('dl', fn, arg),
+  // the visualizers' sound: 'page' (this page) or 'ytm' (the YouTube Music window), asked just before getDisplayMedia
+  captureTarget: which => ipcRenderer.invoke('capture-target', which),
   onDl: cb => ipcRenderer.on('dl-event', (_e, m) => cb(m)),
   startLink: () => ipcRenderer.invoke('start-link'),
   linkWatch: on => ipcRenderer.invoke('link-watch', !!on),
