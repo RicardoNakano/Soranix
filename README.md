@@ -1,7 +1,7 @@
 # Soranix
 
-**A classic-style desktop music player for Spotify Premium, YouTube Music and SoundCloud on Windows, now also on Linux (test build).**
-Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synced lyrics, playlists that mix songs from all three services, a Discord "Listening to" activity, Last.fm scrobbling, and a design built around one goal: use as few Spotify requests as possible, so you don't hit Spotify's cooldowns.
+**A classic-style desktop music player for Spotify (Premium or free), YouTube Music, SoundCloud and your own music files on Windows, now also on Linux (test build).**
+Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synced lyrics, song comments in IRC style, playlists that mix songs from every service, downloads, a Discord "Listening to" activity, Last.fm scrobbling, and a design built around one goal: use as few Spotify requests as possible, so you don't hit Spotify's cooldowns.
 
 **Spotify mode** (green), with the default skin: player, equalizer, playlist, library, Now Playing and the new Visualizer window:
 
@@ -22,6 +22,10 @@ Skinned, dockable windows, a real playlist editor, MilkDrop-style visuals, synce
 **Mixed playlist:** Spotify songs in green, YouTube Music songs in red, one after the other.
 
 <p align="center"><img src="docs/screenshots/mixed-playlist.png" alt="The playlist window with two Spotify songs in green and two YouTube Music songs in red" width="600"></p>
+
+**Local player** (blue): your own music files, with their covers and `.lrc` lyrics. No sign-in, no internet.
+
+![Soranix as a Local player: My music lists the songs of a music folder with their covers, the playlist holds two albums, and Now Playing shows the cover and synced lyrics from an .lrc file](docs/screenshots/local-player.png)
 
 > Unofficial, fan-made project. Not made, endorsed or supported by Spotify, YouTube, SoundCloud, Discord or Last.fm. "Spotify" is a trademark of Spotify AB; "YouTube Music" is a trademark of Google LLC; "SoundCloud" is a trademark of SoundCloud Global Limited & Co. KG; "Discord" is a trademark of Discord Inc.; "Last.fm" is a trademark of Last.fm Ltd.
 
@@ -86,7 +90,9 @@ Media keys and the system's now-playing controls work on all three.
 
 ## One-time setup (about 3 minutes)
 
-Soranix talks to Spotify through **your own** free Spotify developer app:
+**Spotify Free (any account, no setup):** in the library window choose **Spotify Free (no Client ID)** and sign in on Spotify's own page. Your Liked Songs, playlists, podcasts and artists come from Spotify, and the sound comes from YouTube Music. Switch later in **Settings > Spotify mode**.
+
+**Spotify Premium (Spotify's own sound):** Soranix talks to Spotify through **your own** free Spotify developer app:
 
 1. Go to <https://developer.spotify.com/dashboard>, log in and click **Create app**.
    - Name and description: anything you like.
@@ -96,7 +102,9 @@ Soranix talks to Spotify through **your own** free Spotify developer app:
 3. Start Soranix, paste the Client ID in the library window and click **Connect**. You log in on Spotify's own page; Soranix never sees your password.
 4. Getting a "403" error? In the dashboard, open **User Management** and add the email of the Spotify account you log in with.
 
-Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
+Spotify Premium mode needs **Spotify Premium** (Spotify's rule for playback in third-party apps). Without Premium, use Spotify Free above.
+
+**Local player needs no setup:** pick **Local player**, then **Open folder** or **Open file(s)**, or drop audio files onto Soranix.
 
 **YouTube Music needs no setup:** pick **YouTube Music** when Soranix starts (or click the logo on the player to switch). Sign in with your Google account from the library to get your Liked music and playlists; searching and Discover work without signing in.
 
@@ -131,8 +139,11 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 **MilkDrop**
 - The MilkDrop visualizer (Butterchurn) reacts to Soranix's own sound. It runs in its own window or full screen, with a lyrics button on top.
 - **Get MilkDrop presets**: search a big online collection of presets from inside Soranix and add the ones you like.
+- **Favorite presets**: press ☆ (or `F`) on a preset you like. The ▼ next to it lists your favorites, and **Only my favorites** keeps Next, Random and Auto among them.
+- The lyrics always show on MilkDrop (the same ones as the lyrics window), and song comments can run along the bottom.
 
 <p align="center"><img src="docs/screenshots/milkdrop.png" alt="The MilkDrop visualizer" width="430"> <img src="docs/screenshots/get-presets.png" alt="The Get MilkDrop presets window" width="430"></p>
+<p align="center"><img src="docs/screenshots/milkdrop-favorites.png" alt="MilkDrop with synced lyrics on top and the favorite presets list open, with Only my favorites" width="600"></p>
 
 **Your music**
 - **Library**: Liked Songs, Recently Played, Top Songs and Top Artists, Saved Albums, followed artists, podcasts, and all your playlists. **Double-click** a playlist in the sidebar to play it.
@@ -150,6 +161,28 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 <p align="center"><img src="docs/screenshots/lyrics-neon.png" alt="Lyrics theme: Neon" width="210"> <img src="docs/screenshots/lyrics-sunset.png" alt="Lyrics theme: Sunset" width="210"> <img src="docs/screenshots/lyrics-karaoke.png" alt="Lyrics theme: Karaoke" width="210"> <img src="docs/screenshots/lyrics-paper.png" alt="Lyrics theme: Paper" width="210"></p>
 <p align="center"><img src="docs/screenshots/upload-lyrics.png" alt="The Upload lyrics window" width="430"></p>
 - **Discover new music**: a grid of covers with a mix made for you. **New mix** and **More** each take 20 songs.
+
+**Spotify Free (no Premium, no Client ID)**
+- Sign in with any Spotify account, free ones too. Your library, playlists, podcasts, artists and search come from Spotify's web player; each song plays from YouTube Music.
+- Each song is matched on YouTube Music by title, artist and length. Wrong one? Song info > **Wrong song? Pick another** fixes it for good.
+- Your changes save on Spotify: like and unlike, add songs to a playlist (also by dragging a song onto it), remove songs, drag to reorder, create and delete playlists, save other people's.
+
+**Local player: your own music files**
+- MP3, FLAC, M4A, OGG / Opus and WAV, with their tags, covers (embedded, or `cover.jpg` / `folder.jpg`) and lyrics (an `.lrc` file next to the song, or lyrics in the file).
+- **My music**: All songs, Albums, Artists and your Folders, with the search box filtering them. **+ Add Soranix downloads** adds the songs you downloaded. Added or changed files show up by themselves.
+- The equalizer, visualizers and MilkDrop all work, and your files can sit in mixed playlists next to streamed songs. Song info has **Show in folder**.
+- Files are only played from folders and files you picked; nothing is sent anywhere.
+
+**Song comments (YouTube Music and SoundCloud)**
+- Main menu > **Song comments**: the playing song's comments scroll by like an IRC channel (`[01:23] <name> text`).
+- **SoundCloud:** comments appear at their moment in the song, like a live chat, and you can post your own at the current time.
+- **YouTube Music:** the video's comments with replies; like them, post your own and subscribe. Times written in a comment jump to that moment.
+
+**Download and import**
+- Right-click songs or a playlist > **Download...**: M4A or MP3 with title, artist, album and cover, in a folder named after the playlist, plus an optional `.m3u8`. Spotify songs are matched on YouTube Music; SoundCloud songs come from SoundCloud, as the artist's original file when they allow downloads.
+- My lists > **SoundCloud link...**: paste a SoundCloud song, playlist, album or someone's page to download it.
+- My lists > **Import...**: open a playlist file (CSV from TuneMyMusic, Exportify, Soundiiz and others). Each song is found on YouTube Music and marked green, yellow or red; save it as a mixed playlist or download it.
+- The download tools ([yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg) aren't included: the first download fetches them from their official releases and checks their fingerprints.
 
 **YouTube Music (in test)**
 - Pick Spotify or YouTube Music at start, or switch any time with the logo. The whole skin turns red in YouTube Music mode.
@@ -177,7 +210,7 @@ Needs **Spotify Premium** (Spotify's rule for playback in third-party apps).
 
 **Mixed playlists**
 - The playlist window shows each song in its service's colour: Spotify green, YouTube Music red, SoundCloud orange. Drag songs in from the library or Discover.
-- **MY LISTS** (next to LIST OPTS): your own lists, saved on your PC, with songs from all three services side by side.
+- **MY LISTS** (next to LIST OPTS): your own lists, saved on your PC, with songs from every service (and your own files) side by side.
 - When the next song is from the other service, Soranix switches over by itself, usually in under a second. Your open windows stay open.
 
 **Windows integration**
@@ -247,6 +280,10 @@ Saved copies take very little space (well under 1 MB for a typical library). Any
 - The Discord activity is only sent to the Discord app on your PC (its local connection), and only while it's on and something plays.
 - Last.fm, only if you connect it: the song, artist, album, length and time you played it, sent to Last.fm with your Last.fm login. Your Last.fm API key and login stay on your PC.
 - Songs of other people's Spotify playlists come from Spotify's public embed player page (open.spotify.com/embed); nothing about you is sent with it.
+- Spotify Free signs in on open.spotify.com in a hidden Soranix window, with Spotify's own sign-in page (Soranix never sees your password). Your library is read there, and each song is looked up on YouTube Music by its title and artist.
+- The Local player reads only the folders and files you pick, and makes no requests at all (lyrics fall back to LRCLIB only when a song has no `.lrc` or lyrics of its own).
+- Song comments are read from the playing song's YouTube or SoundCloud page. Likes and posts are only sent when you press them, with your own account.
+- Downloads: the first one fetches yt-dlp and ffmpeg from their official GitHub releases; songs then come from YouTube Music or SoundCloud.
 
 ## Building from source
 
@@ -278,6 +315,10 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 | `app.js` | The player: Spotify login (PKCE), playback, library, request queue, saved copies |
 | `ytm.js` | YouTube Music and SoundCloud modes: service picker, colour themes, library, search, Discover, playback (SoundCloud streams via hls.js in `vendor/`) |
 | `ytm-bridge.js`, `ytm-preload.js` | Run inside the hidden YouTube Music window: player control, YouTube Music's own API, ad removal |
+| `spf.js`, `spw-preload.js` | Spotify Free: the library through the hidden open.spotify.com web session, sound from YouTube Music |
+| `local.js`, `local-tags.js` | Local player: My music, playback of your files, and the tag / cover / lyrics reader |
+| `chat.js` | Song comments in IRC style (SoundCloud and YouTube Music) |
+| `downloads.js`, `import-dl.js` | Downloads (yt-dlp and ffmpeg) and playlist import |
 | `index.html`, `style.css` | Windows and theme |
 | `helpers/balance.cs` | The small Windows helper for left/right balance |
 | `skin.js` | Classic Winamp skins (.wsz): reads them and dresses every window |
@@ -291,7 +332,9 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 
 ## Credits
 
-Electron ([castLabs build with Widevine](https://github.com/castlabs/electron-releases), MIT), [Butterchurn](https://github.com/jberg/butterchurn) and Butterchurn presets (MIT), [LRCLIB](https://lrclib.net), [MusicBrainz](https://musicbrainz.org), Wikipedia, Deezer API, [Last.fm API](https://www.last.fm/api).
+Electron ([castLabs build with Widevine](https://github.com/castlabs/electron-releases), MIT), [Butterchurn](https://github.com/jberg/butterchurn) and Butterchurn presets (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0), [LRCLIB](https://lrclib.net), [MusicBrainz](https://musicbrainz.org), Wikipedia, Deezer API, [Last.fm API](https://www.last.fm/api). Downloads use [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and [FFmpeg](https://ffmpeg.org) (GPL), fetched on first use and not shipped with Soranix.
+
+Thanks to everyone who sent pull requests, including **nowimhere3**, **brandonpierce** and **seegerd89**.
 
 ## License
 
