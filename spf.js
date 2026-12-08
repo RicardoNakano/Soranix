@@ -39,6 +39,26 @@ const spwWeb = (method, path, body) => {
   return window.desktop.spw('webApi', [method, path, body]);
 };
 
+// Your library's playlist list (the "rootlist"), changed the way the web player does it:
+// 'add' puts a playlist at the top (save / a new one), 'remove' takes it off (delete / unfollow)
+const SPF_PL = 'https://spclient.wg.spotify.com/playlist/v2/user/';
+async function spfRootlist(what, uri) {
+  const uid = S.me?.id;
+  if (!uid) throw new Error('Not signed in');
+  const base = SPF_PL + encodeURIComponent(uid) + '/rootlist';
+  let op;
+  if (what === 'add') {
+    op = { kind: 2, add: { items: [{ uri, attributes: { timestamp: String(Date.now()), formatAttributes: [], availableSignals: [] } }], addFirst: true } };
+  } else {
+    const rl = await spwWeb('GET', base + '?decorate=revision&bustCache=' + Date.now());
+    const at = (rl?.contents?.items || []).findIndex(x => x.uri === uri);
+    if (at < 0) return;   // (not in your library: nothing to take off)
+    op = { kind: 3, rem: { fromIndex: at, length: 1, items: [{ uri }], itemsAsKey: true } };
+  }
+  await spwWeb('POST', base + '/changes',
+    { deltas: [{ ops: [op], info: { source: { client: 5 } } }], wantResultingRevisions: false, wantSyncResult: false, nonces: [] });
+}
+
 function spfMapProfile(d) {
   const p = d?.me?.profile || d?.profile || d;
   if (!p) return null;
@@ -303,12 +323,13 @@ async function spfApi(path, { method = 'GET', body, bulk = false, cache = 0 } = 
     }
     for (const plUri of plUris) {
       try {
-        await spwWeb(m, `/playlists/${pfId(plUri)}/followers`);
+        await spfRootlist(m === 'PUT' ? 'add' : 'remove', plUri);
       } catch (e) {
         console.error('[spf] playlist follow:', e);
         throw new Error(e?.message || 'Could not update playlist in your library');
       }
     }
+    if (plUris.length) DB.del('get:/me/playlists?limit=50').catch(() => {});
     return null;
   }
 
@@ -415,11 +436,24 @@ async function spfApi(path, { method = 'GET', body, bulk = false, cache = 0 } = 
     return {};
   }
 
-  // 8) Create playlist (/me/playlists -> /users/{id}/playlists on webApi)
+  // 8) Create playlist the way the web player does (its playlist service, not the Web API, which
+  // keeps answering "too many requests" for the web session): make the playlist, then put it at
+  // the top of your library
   if (m === 'POST' && p === '/me/playlists') {
     const uid = S.me?.id;
     if (!uid) throw new Error('Not signed in');
-    return spwWeb('POST', `/users/${encodeURIComponent(uid)}/playlists`, body);
+    const name = String(body?.name || '').trim() || 'New playlist';
+    const made = await spwWeb('POST', 'https://spclient.wg.spotify.com/playlist/v2/playlist',
+      { ops: [{ kind: 6, updateListAttributes: { newAttributes: { values: { name, formatAttributes: [], pictureSize: [] }, noValue: [] } } }] });
+    if (!/^spotify:playlist:/.test(made?.uri || '')) throw new Error('Spotify did not make the playlist');
+    await spfRootlist('add', made.uri);
+    DB.del('get:/me/playlists?limit=50').catch(() => {});
+    return {
+      type: 'playlist', id: pfId(made.uri), uri: made.uri, name, description: '',
+      owner: { id: uid, display_name: S.me?.display_name || uid },
+      images: [], tracks: { total: 0 }, items: { total: 0 }, snapshot_id: made.revision || '',
+      public: false, collaborative: false,
+    };
   }
 
   // 9) Optional lists that may not be available on Free web sessions: fail gracefully with empty page

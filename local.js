@@ -248,6 +248,13 @@ function lfRenderTree() {
     : `<div class="node${LF_STATE.node === id ? ' sel' : ''}" data-id="${esc(id)}" style="--lvl:${lvl || 0}" title="${esc(label)}">${esc(label)}</div>`).join('');
 }
 
+// a song is in a folder when its path starts with the folder and then a separator
+// (so C:\Music doesn't also take the songs in C:\Music2)
+function lfInDir(t, dir) {
+  const p = String(t.path || '').toLowerCase(), d = String(dir || '').toLowerCase().replace(/[\\/]+$/, '');
+  return p.startsWith(d) && (p[d.length] === '\\' || p[d.length] === '/');
+}
+
 function lfAlbumCards() {
   const map = new Map();
   for (const t of LF_STATE.tracks) {
@@ -309,7 +316,7 @@ function lfOpenNode(id, push = true) {
   }
   if (id === 'lf:folders') {
     const cards = LF_STATE.folders.map((dir, i) => {
-      const cnt = LF_STATE.tracks.filter(t => t.path.toLowerCase().startsWith(dir.toLowerCase())).length;
+      const cnt = LF_STATE.tracks.filter(t => lfInDir(t, dir)).length;
       return { type: 'lf-folder', id: String(i), dir, name: dir.split(/[\\/]/).filter(Boolean).pop() || dir, sub: `${cnt} songs · ${dir}` };
     });
     return setView({
@@ -321,8 +328,7 @@ function lfOpenNode(id, push = true) {
   if (id.startsWith('lf:dir:')) {
     const dir = LF_STATE.folders[+id.slice(7)];
     if (!dir) return lfOpenNode('lf:all', push);
-    const low = dir.toLowerCase();
-    const rows = LF_STATE.tracks.filter(t => t.path.toLowerCase().startsWith(low));
+    const rows = LF_STATE.tracks.filter(t => lfInDir(t, dir));
     return setView({
       node: id, kind: 'track', title: dir.split(/[\\/]/).filter(Boolean).pop() || dir,
       sub: `${rows.length} songs · ${dir}`, rows, empty: 'No audio files found in this folder.',

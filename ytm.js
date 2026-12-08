@@ -1405,7 +1405,9 @@ function linkSetup() {   // (from boot: app.js is loaded after this file)
   const linkIn = e => { const ty = [...(e.dataTransfer?.types || [])]; return !DRAG && (ty.includes('text/uri-list') || ty.includes('text/plain')); };
   addEventListener('dragover', e => { if (linkIn(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
   addEventListener('drop', e => {
-    if (!linkIn(e)) return;
+    // (a song dropped on a playlist, the playlist window or My lists was already handled there,
+    // which also clears DRAG: without this it was read as a link and "not a link" was shown)
+    if (e.defaultPrevented || !linkIn(e)) return;
     const lk = parseMusicLink(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'));
     e.preventDefault();
     if (lk) playLink(lk); else showMsg('NOT A SPOTIFY, YOUTUBE MUSIC OR SOUNDCLOUD LINK', 2500);

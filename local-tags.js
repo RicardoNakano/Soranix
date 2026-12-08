@@ -117,8 +117,10 @@ function parseMp3(fd, size, wantCover) {
       if (layer === 1 && sr && br) {
         out.khz = Math.round(sr / 1000);
         out.kbps = br;
-        // Check Xing/Info VBR header for accurate frame count
-        const xOff = i + (mpegVer === 3 ? 36 : 21);
+        // Check Xing/Info VBR header for accurate frame count. It sits after the frame's side
+        // info, which is shorter for mono (channel mode 3): MPEG-1 32 / 17 bytes, MPEG-2 17 / 9.
+        const mono = ((probe[i + 3] >> 6) & 3) === 3;
+        const xOff = i + 4 + (mpegVer === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17));
         let durMs = 0;
         if (xOff + 12 <= probe.length) {
           const xTag = probe.toString('ascii', xOff, xOff + 4);
