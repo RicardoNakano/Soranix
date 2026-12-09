@@ -1,17 +1,26 @@
 ## What's new
 
-**Spotify Free: your changes reach Spotify**
-- **Like and unlike** songs, **add songs to a playlist** (from the menu, or by dragging a song onto one of your playlists), **remove songs** from a playlist and **drag to reorder** now save on Spotify, so they show up in the Spotify app too.
-- **Create playlists** with a free account, **delete** them, and **save** other people's playlists to your library.
-- When Spotify refuses a change, Soranix says why instead of doing nothing.
+**Navidrome**
+- A 5th music service, in violet: play the music on your own Navidrome (or any Subsonic) server. Search, Discover, albums, artists, starred songs, your playlists, scrobbling, lyrics and downloads of the original files (thanks to **seegerd89**).
 
-**Local player**
-- MP3 files recorded in mono show their right length and kbps in the list.
-- A folder no longer also lists the songs of another folder whose name starts the same way (Music and Music2).
+**Skins**
+- Soranix now comes with skins built in, and new installs start with the **Classic** skin. Also included: Classic Amber, Cherry and Emerald, Bento Classified and Nucleo NLog (main menu > Skins).
+- With a skin on, the logo keeps its service colour (green Spotify, red YouTube Music, orange SoundCloud, cyan Local), the O A I D V letters light up while they're on, and the Now Playing buttons wear the skin's colours (thanks to **seegerd89**).
+
+**New settings**
+- **Resume where you left off:** after a restart, press Play to pick the last song up where it stopped.
+- **Sound output:** pick which speakers or headphones Soranix plays on.
+- **Song popup:** a small note with the cover when a new song starts.
+- **Song on the taskbar button:** the song's name and progress on Soranix's taskbar button.
+- **Music service > Show in the logo's switch:** pick which services the logo's switch shows.
+
+**Player**
+- The **O** button opens an Options menu: settings, skins, time elapsed / remaining (Ctrl+T), always on top, double size (Ctrl+D), repeat and shuffle.
+- **Crown button** (Spotify only, next to Discord in the library): switch between Spotify Premium and Spotify Free in one click, without signing in again.
+- The logo's switch now runs Navidrome, Spotify, YT Music, SoundCloud, Local.
+- **Choose your music** shows its services two per row, so every name fits.
 
 **Fixes**
-- Dropping a song on a playlist no longer shows "Not a Spotify, YouTube Music or SoundCloud link" after adding it.
-- **Choose your music** is a normal pop-up: the rest of the screen stays usable while it's open (thanks to **brandonpierce**).
-- MilkDrop no longer gets stuck on the simulated beat when it opens at startup (thanks to **brandonpierce**).
-- Leftovers of the old system-sound capture are gone, so the Mac build no longer asks for Screen Recording (thanks to **brandonpierce**).
-- Linux: under Wayland, Soranix restarts through XWayland again, also from the AppImage (thanks to **seegerd89**).
+- Minimize: the player no longer gets stuck after minimizing, and comes back whole.
+- Linux: the player comes back whole after Soranix's own minimize, and stays in place when KDE moves it (thanks to **seegerd89**).
+- Mac: lowering the music while someone talks is confirmed working (thanks to **brandonpierce**).
