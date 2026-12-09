@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('desktop', {
   // Settings > Song on the taskbar button / Song popup
   taskbarSong: s => ipcRenderer.send('taskbar-song', s || null),
   songPopup: s => ipcRenderer.send('song-popup', s),
+  // Settings > Sound output: a device's name, '' = the system's
+  audioOut: name => ipcRenderer.invoke('audio-out', String(name || '')),
   // YouTube Music (test): controls the hidden YouTube Music window
   ytm: (fn, args) => ipcRenderer.invoke('ytm', fn, args || []),
   onYtm: cb => ipcRenderer.on('ytm-event', (_e, m) => cb(m)),

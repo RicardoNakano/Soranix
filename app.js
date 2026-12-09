@@ -104,7 +104,7 @@ async function getToken() {
 }
 function logout(reason) {
   const wasFree = typeof spfOn === 'function' && spfOn();
-  LS.del('token'); LS.del('me');
+  LS.del('token'); LS.del('me'); LS.del('tokenPremium');
   if (wasFree) { LS.del('spFree'); SPF.on = false; window.desktop?.spw?.('logout'); window.desktop?.ytm?.('stop'); }
   try { S.player?.disconnect(); } catch {}
   S.player = null; S.deviceId = null; S.me = null; S.track = null;
@@ -327,6 +327,7 @@ const T = {
     if (!ready()) return;
     if (S.track && S.paused) return S.player.resume();
     if (S.track && !S.paused) return S.player.seek(0);
+    if (S.cue && resumeCuePlay()) return;   // (Settings > Resume where you left off)
     // (from a stop: the first song of the service you're on, never a switch to another service)
     const sel = S.plSel.size ? Math.min(...S.plSel) : 0;
     const first = S.pl.findIndex((t, i) => i >= sel && svcOfRow(t) === curRow());
@@ -1124,11 +1125,23 @@ function renderTreeHead() {
 const DC_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52c-.21.38-.45.87-.61 1.25a18.3 18.3 0 0 0-5.49 0c-.16-.38-.4-.87-.62-1.25a19.7 19.7 0 0 0-4.88 1.52C.53 9.05-.32 13.58.1 18.06a19.9 19.9 0 0 0 6.07 3.06c.49-.67.93-1.38 1.3-2.12-.71-.27-1.4-.6-2.04-.98.17-.13.34-.26.5-.4 3.93 1.8 8.18 1.8 12.06 0 .16.14.33.27.5.4-.65.38-1.33.71-2.04.98.37.74.81 1.45 1.3 2.12a19.8 19.8 0 0 0 6.07-3.06c.5-5.18-.84-9.67-3.55-13.69zM8.02 15.33c-1.18 0-2.16-1.09-2.16-2.42s.96-2.42 2.16-2.42 2.18 1.1 2.16 2.42c0 1.33-.96 2.42-2.16 2.42zm7.98 0c-1.18 0-2.16-1.09-2.16-2.42s.95-2.42 2.16-2.42 2.18 1.1 2.16 2.42c0 1.33-.95 2.42-2.16 2.42z"/></svg>';
 function thToggles() {
   return `<button class="btn sm th-tog${isShown('eq') ? ' on' : ''}" id="tog-eq" title="Up Next (the play queue)"><i></i>UP</button>` +
-    `<button class="btn sm th-tog${DCA.on ? ' on' : ''}" id="tog-dc" title="Discord: show what you're listening to"><i></i>${DC_ICON}</button>`;
+    `<button class="btn sm th-tog${DCA.on ? ' on' : ''}" id="tog-dc" title="Discord: show what you're listening to"><i></i>${DC_ICON}</button>` +
+    // Spotify only: the crown switches Spotify Premium (lit) and Spotify Free
+    (YT.on || !window.desktop?.spw ? '' : `<button class="btn sm th-tog${spPremium() ? ' on' : ''}" id="tog-sp" title="${spPremium() ? 'Spotify Premium: click for Spotify Free (no Premium needed)' : 'Spotify Free: click for Spotify Premium'}"><i></i>${CROWN_ICON}</button>`);
 }
+const spPremium = () => !(typeof spfOn === 'function' && spfOn());
+const CROWN_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M2 7l5 4 5-7 5 7 5-4-2 11H4L2 7zm2 13h16v2H4v-2z"/></svg>';
 function thTogglesWire() {
   $('#tog-eq').onclick = () => showWin('eq', !isShown('eq'));
   $('#tog-dc').onclick = () => toggleDiscord();
+  if ($('#tog-sp')) $('#tog-sp').onclick = async () => {
+    const free = spPremium();   // (Premium now: going to Free)
+    const r = await winDialog({ title: 'SPOTIFY', ok: 'Switch',
+      message: free ? 'Switch to Spotify Free? No Premium needed: the sound comes from YouTube Music.'
+                    : 'Switch to Spotify Premium? It plays through your Spotify Client ID.',
+      note: 'Soranix restarts its player, and you may need to sign in again.' });
+    if (r) setSpotifyFreeMode(free);
+  };
 }
 const LIBKEY = { albums: 'albums', artists: 'artists', podcasts: 'shows' };
 async function setFilter(f) {
@@ -2274,6 +2287,27 @@ function mainMenu(e) {
   ]);
 }
 
+/* The O on the player's side bar: Options, as the classic player had it (the service and account
+   settings in place of Preferences, then skins, the time, the window and the play order) */
+function setTimeMode(rem) { S.remaining = rem; LS.set('remaining', rem); showMsg(rem ? 'TIME: REMAINING' : 'TIME: ELAPSED', 1200); }
+function toggleDouble() { const dbl = isDouble(); setZoom(crispZoom(dbl ? 1 : 2)); showMsg(dbl ? 'DOUBLESIZE: OFF' : 'DOUBLESIZE: ON'); }
+function optionsMenu(e) {
+  const items = settingsItems();
+  openMenu(e, [
+    ...items.slice(0, items.indexOf('-')),
+    { label: 'Skins', sub: skinItems },
+    '-',
+    { label: 'Time elapsed   (Ctrl+T toggles)', check: !S.remaining, fn: () => setTimeMode(false) },
+    { label: 'Time remaining   (Ctrl+T toggles)', check: !!S.remaining, fn: () => setTimeMode(true) },
+    '-',
+    { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
+    { label: 'Double size   (Ctrl+D)', check: isDouble(), fn: toggleDouble },
+    '-',
+    { label: 'Repeat   (Ctrl+R)', check: S.repeat > 0, fn: () => T.repeat() },
+    { label: 'Shuffle   (Ctrl+S)', check: !!S.shuffle, fn: () => T.shuffle() },
+  ]);
+}
+
 function settingsItems() {
   return [
     { label: 'Music service: ' + (YT.on ? W().name : 'Spotify'), sub: serviceMenu },
@@ -2297,6 +2331,8 @@ function settingsItems() {
     { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
     { label: 'Song on the taskbar button (its name, and how far it has played)', check: LS.get('taskbarSong', false), disabled: !window.desktop?.taskbarSong, fn: () => setSongExtra('taskbarSong', !LS.get('taskbarSong', false), LS.get('taskbarSong', false) ? 'TASKBAR: PLAIN SORANIX' : 'TASKBAR: SONG AND PROGRESS') },
     { label: 'Song popup (cover and name in the screen corner when the song changes)', check: LS.get('songPopup', false), disabled: !window.desktop?.songPopup, fn: () => setSongExtra('songPopup', !LS.get('songPopup', false), LS.get('songPopup', false) ? 'SONG POPUP: OFF' : 'SONG POPUP: ON') },
+    { label: 'Resume where you left off (Play picks up the last song at the same second)', check: LS.get('resume', false), fn: () => { const on = !LS.get('resume', false); LS.set('resume', on); if (!on) { LS.del('resumeAt'); S.cue = null; } else resumeTick(true); showMsg(on ? 'RESUME: ON' : 'RESUME: OFF', 2000); } },
+    { label: 'Sound output' + (LS.get('audioOut', '') ? ': ' + LS.get('audioOut', '') : ': system default'), disabled: !window.desktop?.audioOut, sub: audioOutItems },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
     { label: 'Song covers in the library lists', check: rowArt(), fn: () => setRowArt(!rowArt()) },
     { label: 'Lyrics on the MilkDrop visualizer', check: VL.on, fn: () => setVisLyrics(!VL.on) },
@@ -2336,6 +2372,7 @@ function setupKeys() {
         arrowup: () => { setVol(S.vol + 5); showMsg('VOLUME: ' + S.vol + '%', 1000); },
         arrowdown: () => (e.shiftKey ? toggleMute() : (setVol(S.vol - 5), showMsg('VOLUME: ' + S.vol + '%', 1000))),
         s: () => T.shuffle(), r: () => T.repeat(),
+        t: () => setTimeMode(!S.remaining), d: () => toggleDouble(),
         n: () => { if (S.me) createPlaylist(); else showMsg('CONNECT SPOTIFY FIRST', 2000); },
         p: () => openSettingsMenu(),
         m: () => toggleMini(),
@@ -6210,10 +6247,10 @@ async function showSongInfo() {
 }
 function setupClutter() {
   const act = {
-    o: e => mainMenu(e),
+    o: e => optionsMenu(e),
     a: () => setOnTop(!LS.get('onTop', false)),
     i: () => showSongInfo(),
-    d: () => { const dbl = isDouble(); setZoom(crispZoom(dbl ? 1 : 2)); showMsg(dbl ? 'DOUBLESIZE: OFF' : 'DOUBLESIZE: ON'); },
+    d: () => toggleDouble(),
     v: e => visMenu(e),
   };
   $$('.clutter [data-cl]').forEach(el => {
@@ -7047,8 +7084,67 @@ function songExtrasTick() {
   }
   if (key) songExtrasKey = key;
 }
-function songExtrasStart() { if (window.desktop?.taskbarSong) setInterval(songExtrasTick, 1000); }
+function songExtrasStart() {
+  setInterval(() => { songExtrasTick(); resumeTick(); }, 1000);
+  addEventListener('beforeunload', () => resumeTick(true));
+  resumeCueStart();
+  // Settings > Sound output: the device chosen last time
+  if (LS.get('audioOut', '') && window.desktop?.audioOut) window.desktop.audioOut(LS.get('audioOut', ''));
+}
 function setSongExtra(k, on, msg) { LS.set(k, on); showMsg(msg, 2000); songExtrasTick(); }
+
+/* Settings > Resume where you left off: what plays is remembered (the list that plays is kept
+   anyway: plSrc / plLib), and on the next start Play picks it up at the same second, on the same
+   service. Nothing plays by itself; playing anything else forgets it. */
+let resumeSaved = 0;
+function resumeTick(now) {
+  if (S.cue && S.track && !S.stopped && !S.paused && !S.cue.going) S.cue = null;   // something else plays: the cue is gone
+  if (!LS.get('resume', false) || !S.track || S.stopped) return;
+  if (!now && Date.now() - resumeSaved < 5000) return;
+  resumeSaved = Date.now();
+  LS.set('resumeAt', { uri: S.track.uri, name: S.track.name, i: plIndexOfCurrent(), pos: Math.round(curPos()), src: S.src, row: curRow() });
+}
+function resumeCueStart() {
+  const r = LS.get('resume', false) && LS.get('resumeAt');
+  if (!r?.uri || !(r.pos >= 0)) return;
+  S.cue = r;
+  setTimeout(() => { if (S.cue === r && !S.track) showMsg(`PRESS PLAY TO PICK UP ${String(r.name || '').toUpperCase()} AT ${fmt(r.pos)}`, 6000); }, 4000);
+}
+// T.play from a stop: the remembered song, then the remembered second
+function resumeCuePlay() {
+  const c = S.cue;
+  if (!c || c.src !== S.src || c.row !== curRow()) { S.cue = null; return false; }
+  const i = sameTrack(S.now[c.i], c) ? c.i : S.now.findIndex(x => sameTrack(x, c));
+  if (i < 0) { S.cue = null; return false; }
+  c.going = true;
+  playIndex(i);
+  const t0 = Date.now();
+  const wait = setInterval(() => {
+    if (Date.now() - t0 > 20000 || S.cue !== c) { clearInterval(wait); if (S.cue === c) S.cue = null; return; }
+    if (!S.track || !sameTrack(S.track, c) || S.paused || !S.dur) return;
+    clearInterval(wait); S.cue = null;
+    const ms = Math.min(c.pos, Math.max(0, S.dur - 3000));
+    if (ms > 1000) { S.player.seek(ms); S.pos = ms; S.ts = performance.now(); showMsg('PICKED UP AT ' + fmt(ms), 2000); }
+  }, 250);
+  return true;
+}
+
+/* Settings > Sound output: which speakers or headphones Soranix plays to. Kept by name: each
+   frame that plays (Spotify's player, YouTube Music, this page) finds that device itself. */
+async function audioOutItems() {
+  let outs = [];
+  try { outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.label && !/^(default|communications)$/.test(d.deviceId)); } catch {}
+  const cur = LS.get('audioOut', '');
+  const items = [{ label: `System default (as ${OS_NAME} sets it)`, check: !cur, fn: () => setAudioOut('') }];
+  for (const d of outs) items.push({ label: d.label, check: d.label === cur, fn: () => setAudioOut(d.label) });
+  if (cur && !outs.some(d => d.label === cur)) items.push({ label: cur + ' (not connected: the default plays)', check: true, disabled: true });
+  return items;
+}
+function setAudioOut(name) {
+  LS.set('audioOut', name);
+  window.desktop?.audioOut?.(name);
+  showMsg('SOUND OUTPUT: ' + (name || 'SYSTEM DEFAULT').toUpperCase(), 2500);
+}
 function openSettingsMenu() {
   const o = $('[data-cl="o"]') || $('#w-main');
   const r = o.getBoundingClientRect();

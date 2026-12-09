@@ -268,6 +268,18 @@ body.skinned #w-main .main-body{height:102px;background:none}
 body.skinned #w-main .lcd{background:none;box-shadow:none;border:none}
 body.skinned #w-main .clutter{left:1px;top:0;height:43px;background:var(--sk-titlebar) -304px 0 no-repeat;box-shadow:none;border:none}
 body.skinned #w-main .clutter i{color:transparent}
+/* each letter at its own spot; lit while it's on (A: always on top, D: double size) or pressed,
+   from the skin's lit letters (titlebar.bmp, the staircase under the bar) */
+body.skinned #w-main .clutter{display:block}
+body.skinned #w-main .clutter i{position:absolute;left:0;width:8px;transform:none!important}
+body.skinned #w-main .clutter i[data-cl=o]{top:3px;height:8px} body.skinned #w-main .clutter i[data-cl=a]{top:11px;height:7px}
+body.skinned #w-main .clutter i[data-cl=i]{top:18px;height:7px} body.skinned #w-main .clutter i[data-cl=d]{top:25px;height:8px}
+body.skinned #w-main .clutter i[data-cl=v]{top:33px;height:7px}
+body.skinned #w-main .clutter i[data-cl=o]:active{background:var(--sk-titlebar) -304px -47px}
+body.skinned #w-main .clutter i[data-cl=a].on,body.skinned #w-main .clutter i[data-cl=a]:active{background:var(--sk-titlebar) -312px -55px}
+body.skinned #w-main .clutter i[data-cl=i]:active{background:var(--sk-titlebar) -320px -62px}
+body.skinned #w-main .clutter i[data-cl=d].on,body.skinned #w-main .clutter i[data-cl=d]:active{background:var(--sk-titlebar) -328px -69px}
+body.skinned #w-main .clutter i[data-cl=v]:active{background:var(--sk-titlebar) -336px -77px}
 body.skinned #w-main .playstate{left:17px;top:6px;width:9px;height:9px;border:none;background:var(--sk-playpaus) 0 0 no-repeat}
 body.skinned #w-main .playstate.paused{background-position:-9px 0}
 body.skinned #w-main .playstate.stopped{background-position:-18px 0}
@@ -346,11 +358,10 @@ body.skinned #w-main.minibar .mini-seek{left:226px;top:4px;right:auto;bottom:aut
 body.skinned #w-main.minibar .mini-seek i{background:none;min-width:3px}
 body.skinned #w-main.minibar .mini-seek i::after{content:"";position:absolute;right:0;top:0;width:3px;height:7px;background:var(--sk-titlebar) -20px -36px no-repeat}
 /* (Soranix's own Up Next and Discord buttons are in the library's header, in the skin's colours) */
-/* the service badge (click: switch Spotify / YouTube Music / SoundCloud) becomes the skin's own
-   logo in the same corner: an invisible button over it */
-body.skinned #w-main .badge{left:247px;top:75px;width:22px;height:19px;background:none!important;filter:none;border:none;box-shadow:none;border-radius:0}
+/* the service badge (click: switch Spotify / YouTube Music / SoundCloud / Local) stays Soranix's
+   own logo in the service's colour (green, red, orange, cyan), drawn over the skin's logo corner */
+body.skinned #w-main .badge{left:247px;top:73px}
 body.skinned #w-main .badge::after{display:none}
-body.skinned #w-main .badge:active{background:#fff2!important;transform:none}
 /* ===== equalizer (eqmain.bmp) ===== */
 body.skinned.sk-eq #w-eqz:not(.shaded) .zoom{background:var(--sk-eqmain) 0 0 no-repeat;border:none;box-shadow:none;height:116px}
 body.skinned.sk-eq #w-eqz .title{position:relative;padding:0;background:var(--sk-eqmain) 0 -134px no-repeat}

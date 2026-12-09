@@ -721,7 +721,7 @@ body.mini-mode .maingrip{display:none}
 .mini-vol::after,.mini-seek::after{content:"";position:absolute;left:-2px;right:-2px;top:-5px;bottom:-4px}
 .mini-vol:hover,.mini-seek:hover{filter:brightness(1.25)}
 /* ---------------- choosing the music service at start ---------------- */
-.svc-pick{display:flex;gap:10px;justify-content:center;margin:12px 0 8px}
+.svc-pick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 8px}   /* 2 x 2: four services, every name in full */
 .svc-btn{min-width:150px;height:42px;font:bold 14px var(--font);display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
 .svc-btn i{width:9px;height:9px;border:1px solid #000}
 .svc-btn.svc-sp i{background:#3f3;box-shadow:0 0 4px #3f3}
@@ -729,7 +729,7 @@ body.mini-mode .maingrip{display:none}
 /* (only the Choose your music buttons: in SoundCloud mode the whole page is .svc-sc) */
 .svc-btn.svc-sc i{background:#ff9f27;box-shadow:0 0 4px #ff9f27}
 .svc-btn.svc-nd i{background:#b07cff;box-shadow:0 0 4px #b07cff}
-.dlg.svc-dlg{width:480px}   /* Choose your music: room for three services */
+.dlg.svc-dlg{width:480px}   /* Choose your music: two services a row */
 .svc-btn:focus{outline:1px dotted #fff;outline-offset:-4px}
 .svc-remember{display:flex;gap:6px;align-items:center;justify-content:center;color:#c8cad8;font-size:12px}
 /* ---------------- the logo's switch: Spotify / YouTube Music ---------------- */

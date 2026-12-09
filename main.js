@@ -574,11 +574,18 @@ app.whenReady().then(async () => {
   // The player page can't reach the other sites' frames and windows itself, so it goes through here.
   const EQ_CODE = fs.readFileSync(path.join(ROOT, 'eq-frame.js'), 'utf8');
   const EQ_WHERE = /^(https:\/\/sdk\.scdn\.co\/|https:\/\/music\.youtube\.com\/|http:\/\/127\.0\.0\.1:8888\/)/;
-  let eqWant = null, mixWant = '';
+  let eqWant = null, mixWant = '', sinkWant = '';
   const eqInto = frame => {
     if (!frame || !EQ_WHERE.test(frame.url)) return;
-    frame.executeJavaScript(EQ_CODE + (eqWant ? `;window.__sxEq.set(${JSON.stringify(eqWant)})` : '') + (mixWant ? `;window.__sxEq.setMix(${mixWant})` : '')).catch(() => {});
+    frame.executeJavaScript(EQ_CODE + (eqWant ? `;window.__sxEq.set(${JSON.stringify(eqWant)})` : '') + (mixWant ? `;window.__sxEq.setMix(${mixWant})` : '') +
+      (sinkWant ? `;window.__sxEq.setSink(${JSON.stringify(sinkWant)})` : '')).catch(() => {});
   };
+  // Settings > Sound output: the device's name (each frame finds that device itself), '' = the system's
+  ipcMain.handle('audio-out', (_e, name) => {
+    sinkWant = String(name || '').slice(0, 300);
+    for (const f of eqFrames()) if (EQ_WHERE.test(f.url)) f.executeJavaScript(`window.__sxEq?.setSink(${JSON.stringify(sinkWant)})`).catch(() => {});
+    return true;
+  });
   const eqFrames = () => [win, ytm].filter(w => w && !w.isDestroyed()).flatMap(w => w.webContents.mainFrame.framesInSubtree);
   const eqWatch = wc => wc.on('did-frame-finish-load', (_e, _isMain, pid, rid) => { try { eqInto(webFrameMain.fromId(pid, rid)); } catch {} });
   eqWatch(win.webContents);

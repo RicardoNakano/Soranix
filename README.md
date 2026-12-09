@@ -333,7 +333,7 @@ npx electron-builder@26.18.0 --mac     # or --linux; files land in dist/
 
 Electron ([castLabs build with Widevine](https://github.com/castlabs/electron-releases), MIT), [Butterchurn](https://github.com/jberg/butterchurn) and Butterchurn presets (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0), [LRCLIB](https://lrclib.net), [MusicBrainz](https://musicbrainz.org), Wikipedia, Deezer API, [Last.fm API](https://www.last.fm/api). Downloads use [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and [FFmpeg](https://ffmpeg.org) (GPL), fetched on first use and not shipped with Soranix.
 
-The built-in skins come from [Spotiamp+](https://github.com/fdeox/spotiamp-plus) (MIT): its Classic skin (Soranix's default) in four colours and its own Spotiamp+ skin, plus the Classified skins by [Victhor](https://victhor.deviantart.com/) and the Sony and Nucleo skins. All rights stay with their authors; see [skins/CREDITS.txt](skins/CREDITS.txt).
+Built-in skins: Classic (the default) in four colours, Bento Classified by [Victhor](https://victhor.deviantart.com/) and Nucleo NLog. All rights stay with their authors; see [skins/CREDITS.txt](skins/CREDITS.txt).
 
 Thanks to everyone who sent pull requests, including **nowimhere3**, **brandonpierce** and **seegerd89**.
 

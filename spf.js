@@ -768,12 +768,18 @@ function setSpotifyFreeMode(on) {
   SPF.on = !!on;
   LS.set('spFree', SPF.on);
   LS.del('me');
+  // (the restart below stays on Spotify: no "Choose your music" in between)
+  LS.set('service', 'spotify'); LS.set('serviceNow', 'spotify');
   if (SPF.on) {
+    // (the Premium sign-in waits on the side: switching back needs no new sign-in)
+    if (LS.get('token')) LS.set('tokenPremium', LS.get('token'));
     LS.del('token');
     try { S.player?.disconnect(); } catch {}
     showMsg('SWITCHING TO SPOTIFY FREE...', 2000);
     setTimeout(() => location.reload(), 300);
   } else {
+    if (LS.get('tokenPremium') && !LS.get('token')) LS.set('token', LS.get('tokenPremium'));
+    LS.del('tokenPremium');
     try { spfPlayer.disconnect(); } catch {}
     window.desktop?.ytm?.('stop');
     showMsg('SWITCHING TO SPOTIFY PREMIUM (CLIENT ID)...', 2000);

@@ -228,9 +228,23 @@ function serviceMenu() {
     { label: 'Local player (your PC)', check: cur === 'lf', disabled: !window.desktop?.lf, fn: () => cur !== 'lf' && switchService('lf') },
     { label: 'Navidrome (your server)', check: cur === 'nd', disabled: !window.desktop?.ndapi, fn: () => cur !== 'nd' && switchService('nd') },
     '-',
+    { label: "Show in the logo's switch", sub: () => SVC_SWITCH.map(([k, , name]) => ({ label: name, check: svcShown().includes(k),
+      fn: () => { const on = svcShown(), next = on.includes(k) ? on.filter(x => x !== k) : [...on, k];
+        if (next.length) LS.set('svcShow', next); else showMsg('KEEP AT LEAST ONE SERVICE', 2500); } })) },
     { label: 'Ask every time Soranix starts', check: LS.get('serviceAsk', true), fn: () => LS.set('serviceAsk', !LS.get('serviceAsk', true)) },
   ];
 }
+
+// the logo's switch, left to right (Navidrome first, the Local player last); Settings > Music
+// service > Show in the logo's switch picks which of them show (all, unless you choose)
+const SVC_SWITCH = [
+  ['nd', 'NAVIDROME', 'Navidrome', 'Play your Navidrome server'],
+  ['spotify', 'SPOTIFY', 'Spotify', 'Play Spotify'],
+  ['ytm', 'YT MUSIC', 'YouTube Music', 'Play YouTube Music (test)'],
+  ['sc', 'SOUNDCLOUD', 'SoundCloud', 'Play SoundCloud (test)'],
+  ['lf', 'LOCAL', 'Local player', 'Play local music files from your PC'],
+];
+const svcShown = () => { const v = LS.get('svcShow', null); return Array.isArray(v) && v.length ? v : SVC_SWITCH.map(x => x[0]); };
 
 /* ---------- the logo: a two-position switch, Spotify / YouTube Music ----------
    Click the logo on the player: a small switch slides out. Pick the other side and Soranix
@@ -238,12 +252,18 @@ function serviceMenu() {
 function serviceSwitch() {
   const old = $('.svcfly'); if (old) { old.remove(); reportShape(); return; }
   const cur = YT.on ? YT.svc : 'spotify';
+  // only the services chosen in Settings (the one playing now always shows)
+  const shown = svcShown(), list = SVC_SWITCH.filter(([k]) => k === cur || shown.includes(k));
+  const knobAt = k => { const i = Math.max(0, list.findIndex(x => x[0] === k)), n = list.length;
+    Object.assign(el.querySelector('.knob').style, { left: `calc(${i * 100 / n}% + 1px)`, width: `calc(${100 / n}% - 2px)` }); };
   const el = document.createElement('div');
   el.className = 'svcfly';
   // (the outer box is placed in screen pixels; the inner one is zoomed like the player)
   el.innerHTML = `<div class="svcfly-in"><div class="svcfly-title">MUSIC SERVICE</div>` +
     `<div class="svc-toggle on-${cur}"><i class="knob"></i>` +
-    `<span data-s="spotify" title="Play Spotify">SPOTIFY</span><span data-s="ytm" title="Play YouTube Music (test)">YT MUSIC</span><span data-s="sc" title="Play SoundCloud (test)">SOUNDCLOUD</span><span data-s="lf" title="Play local music files from your PC">LOCAL</span><span data-s="nd" title="Play your Navidrome server">NAVIDROME</span></div></div>`;
+    list.map(([k, short, , tip]) => `<span data-s="${k}" title="${tip}">${short}</span>`).join('') + `</div></div>`;
+  el.querySelector('.svc-toggle').style.width = list.length * 80 + 'px';
+  knobAt(cur);
   $('#desktop').appendChild(el);
   // under the logo, right edges lined up, kept on the player's screen
   const r = $('#acct').getBoundingClientRect(), d = displayOf(winEl('main')) || primaryDisplay();
@@ -258,7 +278,7 @@ function serviceSwitch() {
   el.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
     const s = b.dataset.s;
     if (s === cur) return close();
-    el.querySelector('.svc-toggle').className = 'svc-toggle on-' + s;   // the knob slides over
+    el.querySelector('.svc-toggle').className = 'svc-toggle on-' + s; knobAt(s);   // the knob slides over
     showMsg(`SWITCHING TO ${SVC_NAME[s].toUpperCase()}...`, 3000);
     setTimeout(() => switchService(s), 150);
   });

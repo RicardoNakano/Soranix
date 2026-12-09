@@ -67,6 +67,7 @@
     let g = EQ.wired.get(el);
     if (g) return g;
     const ctx = EQ.ctx || (EQ.ctx = new AudioContext({ latencyHint: 'playback' }));
+    if (EQ.sink) applySink();
     const src = ctx.createMediaElementSource(el);
     const pre = ctx.createGain();
     const filters = BANDS.map((hz, i) => { const f = ctx.createBiquadFilter(); f.type = 'peaking'; f.frequency.value = hz; f.Q.value = qOf(hz, widths[i], ctx.sampleRate); f.gain.value = 0; return f; });
@@ -122,9 +123,25 @@
     }
     if (EQ.ctx && EQ.ctx.state !== 'running') EQ.ctx.resume().catch(() => {});
   }
+  // Settings > Sound output: the speakers or headphones to play to, by name (a device's id is
+  // different in every site's frame, its name isn't). '' or a device that's gone: the system's.
+  EQ.sink = '';
+  // (one switch at a time: a switch asked while another is still going is aborted by Chromium)
+  let sinkRun = Promise.resolve();
+  function applySink() { sinkRun = sinkRun.then(sinkOnce, sinkOnce); return sinkRun; }
+  async function sinkOnce() {
+    let id = '';
+    if (EQ.sink) try { id = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audiooutput' && d.label === EQ.sink)?.deviceId || ''; } catch {}
+    // (an element going through the equalizer plays where the equalizer's context plays: moving
+    //  it by itself is refused)
+    for (const el of EQ.media) if (el.setSinkId && !EQ.wired.has(el) && el.sinkId !== id) await el.setSinkId(id).catch(e => console.warn('[sink]', e.message));
+    if (EQ.ctx?.setSinkId && EQ.ctx.sinkId !== id) await EQ.ctx.setSinkId(id).catch(e => console.warn('[sink]', e.message));
+  }
+  EQ.setSink = name => { EQ.sink = String(name || ''); applySink(); return true; };
+  try { navigator.mediaDevices.addEventListener('devicechange', () => { if (EQ.sink) applySink(); }); } catch {}
   EQ.set = s => { EQ.want = { on: !!s.on, pre: +s.pre || 0, bands: (s.bands || []).slice(0, 10).map(x => +x || 0) }; apply(); return true; };
   // the player's media elements: caught when the player uses them (they're never on the page)
-  const catchEl = el => { if (el instanceof HTMLMediaElement && !EQ.media.has(el)) { EQ.media.add(el); if (EQ.want.on || EQ.mix) apply(); } };
+  const catchEl = el => { if (el instanceof HTMLMediaElement && !EQ.media.has(el)) { EQ.media.add(el); if (EQ.want.on || EQ.mix) apply(); if (EQ.sink) applySink(); } };
   const P = HTMLMediaElement.prototype, play = P.play;
   P.play = function (...a) { catchEl(this); return play.apply(this, a); };
   for (const k of ['currentTime', 'paused', 'volume']) {

@@ -1,19 +1,14 @@
 Skins that come with Soranix
 
-These skins come from Spotiamp+ (https://github.com/fdeox/spotiamp-plus, v0.7.15).
+Classic, Classic Amber, Classic Cherry, Classic Emerald
+  MIT License:
+  Copyright (c) 2025 Ted Steen
+  Copyright (c) 2026 fdeox
 
-Classic, Classic Amber, Classic Cherry, Classic Emerald, Spotiamp+
-  From Spotiamp+. Its code and own art are MIT licensed:
-  Copyright (c) 2025 Ted Steen (original Spotiamp)
-  Copyright (c) 2026 fdeox (Spotiamp+)
-  The colour versions (Amber, Cherry, Emerald) are Spotiamp+'s recolours of
-  the classic base skin. Soranix packs each one into a .wsz file.
-
-Bento Classified, Winamp3 Classified, Winamp5 Classified
+Bento Classified
   By Victhor (https://victhor.deviantart.com/).
 
-Nucleo NLog, Sony CDX-MP3, Sony Esprit V2
-  By their skin authors (their names are in each skin's files).
+Nucleo NLog
+  By its skin author (named in the skin's files).
 
-All rights to these skins stay with their authors. Soranix is not
-affiliated with Winamp, Spotiamp+ or the skin authors.
+All rights to these skins stay with their authors.
