@@ -27,6 +27,7 @@ files:
   - package.json
   - icons/*.png
   - vendor/**
+  - skins/**
   # Mac: notices when someone talks (built from helpers/voice.swift by the workflow)
   - helpers/voice-mac
   - "!node_modules/**"

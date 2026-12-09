@@ -2295,6 +2295,8 @@ function settingsItems() {
     { label: 'Open Soranix when ' + OS_NAME + ' starts' + (TRAYS?.tray ? ' (waits in the tray)' : ''), check: !!TRAYS?.startup, disabled: !window.desktop?.tray, fn: () => setTray({ startup: !TRAYS?.startup }) },
     { label: 'Links (play Spotify, YouTube Music and SoundCloud links)', sub: linkItems },
     { label: 'Always on top', check: LS.get('onTop', false), disabled: !window.desktop?.setOnTop, fn: () => setOnTop(!LS.get('onTop', false)) },
+    { label: 'Song on the taskbar button (its name, and how far it has played)', check: LS.get('taskbarSong', false), disabled: !window.desktop?.taskbarSong, fn: () => setSongExtra('taskbarSong', !LS.get('taskbarSong', false), LS.get('taskbarSong', false) ? 'TASKBAR: PLAIN SORANIX' : 'TASKBAR: SONG AND PROGRESS') },
+    { label: 'Song popup (cover and name in the screen corner when the song changes)', check: LS.get('songPopup', false), disabled: !window.desktop?.songPopup, fn: () => setSongExtra('songPopup', !LS.get('songPopup', false), LS.get('songPopup', false) ? 'SONG POPUP: OFF' : 'SONG POPUP: ON') },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
     { label: 'Song covers in the library lists', check: rowArt(), fn: () => setRowArt(!rowArt()) },
     { label: 'Lyrics on the MilkDrop visualizer', check: VL.on, fn: () => setVisLyrics(!VL.on) },
@@ -2380,6 +2382,7 @@ async function boot() {
   setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupVisualizer(); setupEq(); setupReorder(); setupMini(); setupMyLists();
   renderStatus();
   skinStart();   // the skin you wear (main menu > Skins): before Choose your music, so it wears it too
+  songExtrasStart();   // Settings > Song on the taskbar button / Song popup
   requestAnimationFrame(frame);
   const p = new URLSearchParams(location.search);
   // Spotify or YouTube Music (coming back from Spotify's login page: Spotify, of course)
@@ -7023,6 +7026,27 @@ async function setTray(change) {
   if ('tray' in change) showMsg(TRAYS.tray ? 'CLOSE KEEPS SORANIX IN THE TRAY' : 'CLOSE QUITS SORANIX', 2500);
   if ('startup' in change) showMsg(TRAYS.startup ? `SORANIX OPENS WHEN ${OS_NAME.toUpperCase()} STARTS` : `SORANIX NO LONGER OPENS WITH ${OS_NAME.toUpperCase()}`, 2500);
 }
+/* Settings > Song on the taskbar button and Song popup (both off until turned on). One check a
+   second of what plays, whatever the service: S.track / S.pos / S.dur are kept by each of them. */
+let songExtrasKey = '', songExtrasLast = '';
+function songExtrasTick() {
+  const t = S.track, on = !!t && !S.stopped;
+  const artist = t ? (t.artists || []).map(a => a.name).join(', ') : '';
+  if (window.desktop?.taskbarSong) {
+    if (LS.get('taskbarSong', false) && on) window.desktop.taskbarSong({ title: `${artist ? artist + ' - ' : ''}${t.name} - Soranix`, pos: curPos(), dur: S.dur, paused: !!S.paused });
+    else if (songExtrasLast) window.desktop.taskbarSong(null);
+    songExtrasLast = LS.get('taskbarSong', false) && on ? 'on' : '';
+  }
+  const key = on ? (t.uri || t.id || t.name) : '';
+  if (key && key !== songExtrasKey && LS.get('songPopup', false) && window.desktop?.songPopup) {
+    const imgs = t.album?.images || [];
+    const c = SKIN.on ? SKIN.colors : {};
+    window.desktop.songPopup({ title: t.name, artist, img: (imgs[1] || imgs[0])?.url || '', bg: c.plBg, fg: c.plNormal, hi: c.plCurrent });
+  }
+  if (key) songExtrasKey = key;
+}
+function songExtrasStart() { if (window.desktop?.taskbarSong) setInterval(songExtrasTick, 1000); }
+function setSongExtra(k, on, msg) { LS.set(k, on); showMsg(msg, 2000); songExtrasTick(); }
 function openSettingsMenu() {
   const o = $('[data-cl="o"]') || $('#w-main');
   const r = o.getBoundingClientRect();

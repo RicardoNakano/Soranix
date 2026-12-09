@@ -193,17 +193,25 @@ function skinEqCurve(c, W, H, pts) {
 }
 
 /* ---- main menu > Skins, and dropping a .wsz on Soranix */
-let SKIN_LIST = [];
+let SKIN_LIST = [], SKIN_BUILTIN = [];
+// the skin Soranix wears until you pick another (one of the skins that come with it)
+const SKIN_DEFAULT = 'Classic.wsz';
 async function skinItems() {
   try { SKIN_LIST = await window.desktop.skins('list'); } catch { SKIN_LIST = []; }
+  try { SKIN_BUILTIN = await window.desktop.skins('builtin'); } catch { SKIN_BUILTIN = []; }
+  const item = n => ({ label: n.replace(/\.(wsz|zip)$/i, '').replace(/_/g, ' '), check: SKIN.name === n, fn: () => skinUse(n) });
+  const mine = SKIN_LIST.filter(n => !SKIN_BUILTIN.includes(n));
   return [
     { label: 'Soranix (no skin)', check: !SKIN.on, fn: () => { skinOff(); showMsg('SKIN: SORANIX', 1500); } },
-    ...SKIN_LIST.map(n => ({ label: n.replace(/\.(wsz|zip)$/i, '').replace(/_/g, ' '), check: SKIN.name === n, fn: () => skinUse(n) })),
+    // the classic one and its colours first, then the rest that come with Soranix
+    ...SKIN_BUILTIN.filter(n => /^Classic\b/i.test(n)).sort((a, b) => (b === SKIN_DEFAULT) - (a === SKIN_DEFAULT)).map(item),
+    ...SKIN_BUILTIN.filter(n => !/^Classic\b/i.test(n)).map(item),
+    ...(mine.length ? ['-', ...mine.map(item)] : []),
     '-',
     { label: 'Get skins (Winamp Skin Museum)...', fn: () => window.open('https://skins.webamp.org/', '_blank') },
     { label: 'Load a skin file (.wsz)...', fn: skinPickFile },
     { label: 'Open the skins folder', fn: () => window.desktop.skins('folder') },
-    SKIN.on && { label: `Remove "${SKIN.name.replace(/\.(wsz|zip)$/i, '')}"...`, fn: skinRemove },
+    SKIN.on && SKIN_LIST.includes(SKIN.name) && { label: `Remove "${SKIN.name.replace(/\.(wsz|zip)$/i, '')}"...`, fn: skinRemove },
   ].filter(Boolean);
 }
 async function skinUse(n) {
@@ -234,6 +242,9 @@ function skinStart() {
   }, true);
   // (the windows stay hidden until it's on: no flash of Soranix's own look on start or when
   // switching service, which restarts the page)
+  // Soranix wears the Classic skin by default (once for everyone; "Soranix (no skin)" in
+  // Skins still takes it off, and that choice stays)
+  if (!LS.get('skinDefV1')) { LS.set('skinDefV1', true); if (!LS.get('skin', '')) LS.set('skin', SKIN_DEFAULT); }
   const n = LS.get('skin', ''); if (n) SKIN.ready = skinApply(n).catch(e => { console.warn('skin:', e); window.__skinErr = String(e?.stack || e); skinOff(); });
 }
 

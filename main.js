@@ -229,6 +229,9 @@ function layerOn(on) {
   if (!IS_WIN) { if (on) { win.show(); } else win.hide(); return; }
   clearTimeout(layerTimerOn);
   if (!on) { if (win.getOpacity() !== 0) win.setOpacity(0); return; }
+  // minimized by Windows on its own (Win+M, Show Desktop...): a minimized window still counts as
+  // shown, so it was left down there, and only the taskbar picture came back
+  if (win.isMinimized()) win.restore();
   if (!win.isVisible()) {
     win.setOpacity(0); win.show();
     layerTimerOn = setTimeout(() => { if (layerWant && win && !win.isDestroyed()) win.setOpacity(1); }, 260);
@@ -236,7 +239,7 @@ function layerOn(on) {
   }
   if (win.getOpacity() !== 1) win.setOpacity(1);
 }
-const layerShown = () => !!win && !win.isDestroyed() && win.isVisible() && (!IS_WIN || layerWant);
+const layerShown = () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && (!IS_WIN || layerWant);
 // bring Soranix back from the tray (or the taskbar)
 function showPlayer() {
   shownAt = Date.now();   // (the focus moves that follow aren't a "click to minimize")
@@ -491,7 +494,18 @@ app.whenReady().then(async () => {
   win.once('ready-to-show', () => {
     if (FROM_LOGIN && TRAY.tray) { trayMake(); return; }   // (started with Windows: waits in the tray)
     host.show(); win.show(); setThumbar();
+    // Safeguard: shortly after start the player is up and not minimized, so it can never come
+    // up stuck out of reach (a stray minimize at start)
+    if (IS_WIN) setTimeout(() => {
+      if (!host || host.isDestroyed() || !host.isVisible()) return;
+      if (host.isMinimized()) host.restore();
+      if (!layerShown()) { layerOn(true); win.moveTop(); }
+    }, 2500);
   });
+  // The player layer minimized by itself (Win+Down while it has the keyboard...): minimize
+  // Soranix as a whole instead, so the taskbar button brings both back together
+  // (layerOn restores the layer with it)
+  if (IS_WIN) win.on('minimize', () => { if (host && !host.isDestroyed() && !host.isMinimized()) minimizePlayer(); });
   // Close to tray: Alt+F4 (or Windows closing the window) hides Soranix to the tray instead of quitting
   for (const w of [host, win]) w.on('close', e => { if (!appQuitting && TRAY.tray && tray) { e.preventDefault(); hideToTray(); } });
   // Windows forgets the buttons when the taskbar restarts or the window is restored: set them again
@@ -732,6 +746,49 @@ app.whenReady().then(async () => {
   ipcMain.on('on-top', (_e, on) => {
     normalOnTop = !!on;
     if (win && !win.isDestroyed() && !visualizerFullscreen) win.setAlwaysOnTop(normalOnTop, 'floating');
+  });
+
+  // Settings > Song on the taskbar button: the song as the button's title, and how far it has
+  // played drawn across the button (yellow while paused). null: back to plain Soranix.
+  ipcMain.on('taskbar-song', (_e, s) => {
+    if (!host || host.isDestroyed()) return;
+    if (!s) { host.setTitle('Soranix'); host.setProgressBar(-1); return; }
+    const t = String(s.title || 'Soranix').slice(0, 200);
+    if (host.getTitle() !== t) host.setTitle(t);
+    const f = +s.dur > 0 ? Math.max(0, Math.min(1, +s.pos / +s.dur)) : -1;
+    host.setProgressBar(f, { mode: s.paused ? 'paused' : 'normal' });
+  });
+
+  // Settings > Song popup: when the song changes, its cover and name show for a few seconds in
+  // the corner of the screen Soranix is on. Never takes the keyboard or the mouse.
+  let osd = null, osdTimer = 0;
+  ipcMain.on('song-popup', (_e, s) => {
+    if (!s?.title || !host || host.isDestroyed() || visualizerFullscreen) return;
+    const wa = screen.getDisplayMatching(host.getBounds()).workArea, W = 340, H = 76;
+    if (!osd || osd.isDestroyed()) {
+      osd = new BrowserWindow({
+        width: W, height: H, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+        resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+        focusable: false, skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Soranix',
+        webPreferences: { contextIsolation: true, nodeIntegration: false, javascript: false, sandbox: true },
+      });
+      osd.setIgnoreMouseEvents(true);
+      osd.setAlwaysOnTop(true, 'screen-saver');
+      host.on('closed', () => { if (osd && !osd.isDestroyed()) osd.destroy(); });
+    }
+    osd.setBounds({ x: wa.x + wa.width - W - 16, y: wa.y + wa.height - H - 16, width: W, height: H });
+    const e = t => String(t || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const col = c => /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '';
+    const bg = col(s.bg) || '#000000', fg = col(s.fg) || '#00e000', hi = col(s.hi) || '#ffffff';
+    const img = /^(https:\/\/|http:\/\/127\.0\.0\.1:8888\/)/.test(s.img || '') ? `<i style="background-image:url('${e(String(s.img).replace(/["'()\\\s]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')))}')"></i>` : '';   // (a cover that can't load: just nothing)
+    osd.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<!DOCTYPE html><html><head>' +
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http://127.0.0.1:8888; style-src 'unsafe-inline'">` +
+      `<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:12px Tahoma,Arial,sans-serif}` +
+      `.b{box-sizing:border-box;height:100%;display:flex;align-items:center;gap:10px;padding:8px;background:${bg};border:1px solid ${fg};color:${fg}}` +
+      `i{width:58px;height:58px;background:center/cover no-repeat;flex:none}div{min-width:0}b,span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}` +
+      `b{color:${hi};font-size:13px;margin-bottom:4px}</style></head><body><div class="b">${img}<div><b>${e(s.title)}</b><span>${e(s.artist)}</span></div></div></body></html>`));
+    osd.showInactive();
+    clearTimeout(osdTimer); osdTimer = setTimeout(() => { if (osd && !osd.isDestroyed()) osd.hide(); }, 4000);
   });
 
   // Settings > Lower music while someone talks: how much quieter (0 = off)
@@ -2232,13 +2289,20 @@ app.whenReady().then(async () => {
   });
 
   // ---- Skins: classic Winamp 2 skins (.wsz files) in the Skins folder (%APPDATA%/Soranix/Skins).
-  // list / read(name) -> bytes / add(name, bytes) / remove(name) / folder (opens it)
+  // list / builtin / read(name) -> bytes / add(name, bytes) / remove(name) / folder (opens it)
+  // The skins that come with Soranix sit in the app's own skins folder (skins/CREDITS.txt):
+  // read-only, and a skin of yours with the same name wins.
   const SKIN_DIR = path.join(app.getPath('userData'), 'Skins');
+  const SKIN_BUILTIN = path.join(__dirname, 'skins');
   const skinName = n => { const b = path.basename(String(n || '')); if (!/\.(wsz|zip)$/i.test(b)) throw new Error('not a skin file'); return b; };
   ipcMain.handle('skins', async (_e, fn, name, bytes) => {
     fs.mkdirSync(SKIN_DIR, { recursive: true });
     if (fn === 'list') return fs.readdirSync(SKIN_DIR).filter(f => /\.(wsz|zip)$/i.test(f)).sort((a, b) => a.localeCompare(b));
-    if (fn === 'read') return fs.readFileSync(path.join(SKIN_DIR, skinName(name)));
+    if (fn === 'builtin') { try { return fs.readdirSync(SKIN_BUILTIN).filter(f => /\.wsz$/i.test(f)).sort((a, b) => a.localeCompare(b)); } catch { return []; } }
+    if (fn === 'read') {
+      const mine = path.join(SKIN_DIR, skinName(name));
+      return fs.readFileSync(fs.existsSync(mine) ? mine : path.join(SKIN_BUILTIN, skinName(name)));
+    }
     if (fn === 'add') {
       const b = Buffer.from(bytes);
       if (b.length > 20e6 || b.readUInt32LE(0) !== 0x04034b50) throw new Error('not a skin file (a .wsz is a ZIP)');
@@ -2683,7 +2747,9 @@ app.whenReady().then(async () => {
     player = r;
     const ob = win.getBounds();
     const b = { x: Math.round(ob.x + r.x), y: Math.round(ob.y + r.y), width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) };
-    if (!host.isMinimized()) host.setBounds(b);
+    // (not while either is minimized: Windows parks a minimized window at -32000,-32000, and
+    //  copying that would leave the taskbar window off every screen, stuck there)
+    if (!host.isMinimized() && !win.isMinimized() && ob.x > -30000 && ob.y > -30000) host.setBounds(b);
     if (r.dragging && !dragging) { lastShot = ''; blank(); }
     dragging = !!r.dragging;
     clearTimeout(shotTimer);

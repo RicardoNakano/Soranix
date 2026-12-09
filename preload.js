@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('desktop', {
   setDuck: v => ipcRenderer.send('duck', v),
   // keep Soranix above other apps
   setOnTop: on => ipcRenderer.send('on-top', !!on),
+  // Settings > Song on the taskbar button / Song popup
+  taskbarSong: s => ipcRenderer.send('taskbar-song', s || null),
+  songPopup: s => ipcRenderer.send('song-popup', s),
   // YouTube Music (test): controls the hidden YouTube Music window
   ytm: (fn, args) => ipcRenderer.invoke('ytm', fn, args || []),
   onYtm: cb => ipcRenderer.on('ytm-event', (_e, m) => cb(m)),

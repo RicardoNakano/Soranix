@@ -32,6 +32,8 @@ fs.copyFileSync(path.join(ROOT, 'helpers', 'clip.exe'), path.join(appDir, 'helpe
 fs.mkdirSync(path.join(appDir, 'vendor'), { recursive: true });
 for (const f of fs.readdirSync(path.join(ROOT, 'vendor')))
   fs.copyFileSync(path.join(ROOT, 'vendor', f), path.join(appDir, 'vendor', f));
+// the skins that come with Soranix (skins/CREDITS.txt)
+fs.cpSync(path.join(ROOT, 'skins'), path.join(appDir, 'skins'), { recursive: true });
 // same "name" as the dev copy, so your login and settings carry over
 fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({
   name: 'soranix', productName: 'Soranix', version: pkg.version, main: 'main.js', description: pkg.description,
