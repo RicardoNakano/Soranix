@@ -6,7 +6,58 @@
    as Winamp's own extra windows did; a skin without those keeps Soranix's frame, in its colours.
    Skins live in the Skins folder (main menu > Skins > Open the skins folder), or drop a .wsz on Soranix.
    Loaded before app.js; started from boot (skinStart). */
-const SKIN = { on: false, name: '', img: {}, url: {}, cut: {}, colors: {}, vis: [], ready: null };
+const SKIN = { on: false, name: '', img: {}, url: {}, up: {}, smooth: false, cut: {}, colors: {}, vis: [], ready: null };
+
+/* ---------- Soranix Smooth: Soranix's own look, redrawn soft (Skins > Soranix Smooth) ----------
+   Same windows and layout as "Soranix (no skin)", but nothing is drawn on the pixel grid: rounded
+   frames and buttons, gradients, a real font for every label (instead of pixel squares) and the
+   small canvases (time, analyser, EQ curve) drawn at the screen's full resolution. The look itself
+   is smooth.css (every rule under body.smooth). A .wsz skin and Smooth are never on together. */
+const SMOOTH = { on: false };
+const smoothOn = () => SMOOTH.on || (SKIN.on && SKIN.smooth);
+// the service's hue (Spotify green, YouTube Music red...), for what code draws in colour
+const smoothHue = () => (typeof YT !== 'undefined' && YT.on && typeof W === 'function' ? W().hue : 120);
+const smoothAccent = (a = 1, hue = 120) => `hsla(${hue},95%,${hue === 120 ? 52 : 60}%,${a})`;
+/* A canvas sized in the window's own (zoomed) pixels. In Smooth its drawing surface is made as
+   sharp as the screen shows it and scaled, so the drawing code keeps its small coordinates. */
+function smoothCanvas(cv) {
+  const bw = +(cv.dataset.bw ||= cv.width), bh = +(cv.dataset.bh ||= cv.height);
+  const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
+  const k = smoothOn() ? Math.max(1, Math.ceil(z * (window.devicePixelRatio || 1))) : 1;
+  if (cv.width !== bw * k || cv.height !== bh * k) { cv.width = bw * k; cv.height = bh * k; }
+  const c = cv.getContext('2d');
+  c.setTransform(k, 0, 0, k, 0, 0);
+  return { c, W: bw, H: bh, k };
+}
+// the time in a real font: bright while it plays, faint while it's paused or there's no song
+function smoothTime(c, m, s, has, lit, remaining) {
+  if (!SMOOTH.on) return false;
+  const W = 64, H = 16;
+  c.clearRect(0, 0, W, H);
+  const txt = has ? `${remaining ? '-' : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : '00:00';
+  c.font = '600 14.5px "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif';
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  if (lit) { c.shadowColor = smoothAccent(0.7); c.shadowBlur = 4; c.fillStyle = smoothAccent(1); }
+  else { c.shadowBlur = 0; c.fillStyle = smoothAccent(has ? 0.45 : 0.18); }
+  c.fillText(txt, W - 2, H / 2 + 0.5);
+  c.shadowBlur = 0;
+  return true;
+}
+// everything that was drawn for the other look is drawn again
+function smoothRedraw() {
+  document.querySelectorAll('[data-txt]').forEach(el => { if (el.dataset.txt !== undefined && typeof setPx === 'function') setPx(el, el.dataset.txt); });
+  if (typeof lastTimeKey !== 'undefined') lastTimeKey = '';
+  if (typeof visIdle !== 'undefined') visIdle = false;
+  try { if (typeof eqDraw === 'function') eqDraw(); } catch {}
+}
+function smoothSet(on, remember = true) {
+  on = !!on;
+  if (remember) LS.set('theme', on ? 'smooth' : '');
+  if (SMOOTH.on === on) return;
+  SMOOTH.on = on;
+  document.body.classList.toggle('smooth', on);
+  smoothRedraw();
+}
 
 /* ---- reading a .wsz: ZIP (stored or deflated), names without folders, any case */
 async function unzipSkin(buf) {
@@ -55,10 +106,185 @@ async function skinLoadImages(files) {
   }
   return { img, url };
 }
+/* ---- Smooth edges (Skins > Smooth edges): the skin's pictures, drawn without the pixel stairs.
+   Each picture is enlarged 4 times with Scale2x done twice (the pixel-art scaler: corners and
+   diagonals get rounded, straight edges and flat areas stay exactly as they are) and shown as a
+   4x picture (image-set), so every position in the skin's CSS stays the same. The browser then
+   draws it at the window's size with smoothing instead of hard squares. */
+const SK_UP = 4;
+const skinSmoothWanted = () => !!LS.get('skinSmooth', false);
+function scale2x(src, w, h) {
+  const out = new Uint32Array(w * h * 4), W2 = w * 2;
+  for (let y = 0; y < h; y++) {
+    const yu = y > 0 ? y - 1 : y, yd = y < h - 1 ? y + 1 : y;
+    for (let x = 0; x < w; x++) {
+      const xl = x > 0 ? x - 1 : x, xr = x < w - 1 ? x + 1 : x;
+      const E = src[y * w + x], B = src[yu * w + x], H = src[yd * w + x], D = src[y * w + xl], F = src[y * w + xr];
+      let e0 = E, e1 = E, e2 = E, e3 = E;
+      if (B !== H && D !== F) {
+        if (D === B) e0 = D;
+        if (B === F) e1 = F;
+        if (D === H) e2 = D;
+        if (H === F) e3 = F;
+      }
+      const o = y * 2 * W2 + x * 2;
+      out[o] = e0; out[o + 1] = e1; out[o + W2] = e2; out[o + W2 + 1] = e3;
+    }
+  }
+  return out;
+}
+function skinUpscale(bm) {
+  const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0);
+  let px = new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer), w = c.width, h = c.height;
+  for (let k = 1; k < SK_UP; k *= 2) { px = scale2x(px, w, h); w *= 2; h *= 2; }
+  const big = document.createElement('canvas'); big.width = w; big.height = h;
+  big.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
+  return big;
+}
+/* Title bars, redrawn for Smooth edges. Their words and buttons are drawn with 1-pixel lines,
+   which no pixel scaler can round, so in the 4x pictures:
+   - the title's words are covered with the bar's own background (a plain column of it, next to
+     the words) and written again in a real font, in the skin's text colour;
+   - the logo and the little buttons are drawn again as joined round dots: each pixel a dot,
+     joined to the same-coloured pixels around it, so lines and edges come out smooth. */
+function skinPixels(bm) {
+  const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0);
+  return { px: new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer), w: c.width, h: c.height };
+}
+const skinRGBA = v => `rgba(${v & 255},${(v >>> 8) & 255},${(v >>> 16) & 255},${((v >>> 24) & 255) / 255})`;
+const skinLum = v => 0.3 * (v & 255) + 0.59 * ((v >>> 8) & 255) + 0.11 * ((v >>> 16) & 255);
+// one sprite (sx, sy, w, h in the skin's pixels) given a smooth outline on the 4x canvas: its shape
+// (the pixels that aren't the bar behind it) is drawn as joined round dots, and the 4x picture is
+// cut to that shape and laid on the bar again
+function skinVectorize(src, big, sx, sy, w, h) {
+  const { px, w: W, h: Hh } = src, S = SK_UP;
+  if (sx < 1 || sy < 0 || sx + w > W || sy + h > Hh) return;
+  const at = (x, y) => px[(sy + y) * W + sx + x], bg = y => px[(sy + y) * W + sx - 1];
+  const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && at(x, y) !== bg(y);
+  // the shape
+  const m = document.createElement('canvas'); m.width = w * S; m.height = h * S;
+  const mg = m.getContext('2d'); mg.scale(S, S); mg.fillStyle = mg.strokeStyle = '#000'; mg.lineWidth = 1; mg.lineCap = 'round';
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!on(x, y)) continue;
+    mg.beginPath(); mg.arc(x + 0.5, y + 0.5, 0.55, 0, Math.PI * 2); mg.fill();
+    mg.beginPath();
+    if (on(x + 1, y)) { mg.moveTo(x + 0.5, y + 0.5); mg.lineTo(x + 1.5, y + 0.5); }
+    if (on(x, y + 1)) { mg.moveTo(x + 0.5, y + 0.5); mg.lineTo(x + 0.5, y + 1.5); }
+    if (on(x + 1, y + 1) && !on(x + 1, y) && !on(x, y + 1)) { mg.moveTo(x + 0.5, y + 0.5); mg.lineTo(x + 1.5, y + 1.5); }
+    if (on(x - 1, y + 1) && !on(x - 1, y) && !on(x, y + 1)) { mg.moveTo(x + 0.5, y + 0.5); mg.lineTo(x - 0.5, y + 1.5); }
+    mg.stroke();
+    if (on(x + 1, y) && on(x, y + 1) && on(x + 1, y + 1)) mg.fillRect(x + 0.5, y + 0.5, 1, 1);
+  }
+  // the 4x picture, cut to the shape
+  const t = document.createElement('canvas'); t.width = w * S; t.height = h * S;
+  const tg = t.getContext('2d'); tg.drawImage(big, sx * S, sy * S, w * S, h * S, 0, 0, w * S, h * S);
+  tg.globalCompositeOperation = 'destination-in'; tg.drawImage(m, 0, 0);
+  // the bar again (row by row, from the column just left of the sprite), then the sprite on it
+  const g = big.getContext('2d');
+  for (let y = 0; y < h; y++) { g.fillStyle = skinRGBA(bg(y)); g.fillRect(sx * S, (sy + y) * S, w * S, S); }
+  g.drawImage(t, sx * S, sy * S);
+}
+// the words of a title bar strip (x0..x1, y0..y0+h): covered and written again in a real font
+function skinTitleText(src, big, x0, x1, y0, h, text) {
+  const { px, w: W } = src, P = (x, y) => px[(y0 + y) * W + x];
+  const near = (a, b) => Math.abs((a & 255) - (b & 255)) + Math.abs(((a >>> 8) & 255) - ((b >>> 8) & 255)) + Math.abs(((a >>> 16) & 255) - ((b >>> 16) & 255)) <= 36;
+  const alike = (xa, xb) => { for (let y = 0; y < h; y++) if (!near(P(xa, y), P(xb, y))) return false; return true; };
+  const mid = Math.round((x0 + x1) / 2);
+  // from the middle outwards, the words end where a long run of alike columns starts (a ridge,
+  // or plain bar): the column before that run is the edge
+  const edge = dir => {
+    let run = 1;
+    for (let x = mid + dir; x >= x0 && x <= x1; x += dir) {
+      // (a ridge repeats every column, or every other column when it's dithered)
+      if (alike(x, x - dir) || alike(x, x - 2 * dir)) { if (++run >= 8) return x - dir * (run - 1); } else run = 1;
+    }
+    return dir < 0 ? x0 : x1;
+  };
+  // the ridges' inner columns; the words (and the plain bar around them) are between them
+  // (a ridge's rounded end can sit just inside it: the plain bar is the least striped column of
+  // the next few, as the bar is a soft gradient and ridges and letters are stripes)
+  const stripes = x => { let t = 0; for (let y = 0; y < h - 1; y++) t += Math.abs(skinLum(P(x, y)) - skinLum(P(x, y + 1))); return t; };
+  const plainNext = (from, dir) => { let best = from + dir; for (let k = 1; k <= 4; k++) { const x = from + dir * k; if (x > x0 && x < x1 && stripes(x) < stripes(best)) best = x; } return best; };
+  const Lr = edge(-1), Rr = edge(1), L = plainNext(Lr, 1), R = plainNext(Rr, -1);
+  if (R - L < 8) return;
+  // the bar's background: that plain column
+  const bgX = stripes(L) <= stripes(R) ? L : R;
+  const bgRow = []; for (let y = 0; y < h; y++) bgRow[y] = P(bgX, y);
+  const bg = y => bgRow[y];
+  // the letters: their colour (the commonest one that isn't background) and their rows
+  const cn = {}; let top = h, bot = -1;
+  for (let y = 0; y < h; y++) for (let x = L; x <= R; x++) {
+    const v = P(x, y); if (near(v, bg(y))) continue;
+    cn[v] = (cn[v] || 0) + 1; top = Math.min(top, y); bot = Math.max(bot, y);
+  }
+  if (bot < 0) return;
+  const ink = +Object.entries(cn).sort((a, b) => b[1] - a[1] || skinLum(+b[0]) - skinLum(+a[0]))[0][0];
+  const g = big.getContext('2d'), S = SK_UP;
+  g.save(); g.scale(S, S);
+  for (let y = 0; y < h; y++) { g.fillStyle = skinRGBA(bg(y)); g.fillRect(L, y0 + y, R - L + 1, 1); }
+  const capH = bot - top + 1, cy = y0 + top + capH / 2;
+  let size = capH / 0.7, spacing = capH * 0.18;
+  g.font = `800 ${size}px "Segoe UI Variable Display","Segoe UI",Arial,sans-serif`;
+  g.letterSpacing = spacing + 'px';
+  const room = R - L - 2, wide = g.measureText(text).width;
+  if (wide > room) { size *= room / wide; spacing *= room / wide; g.font = `800 ${size}px "Segoe UI Variable Display","Segoe UI",Arial,sans-serif`; g.letterSpacing = spacing + 'px'; }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const x = (L + R + 1) / 2 + spacing / 2;
+  g.fillStyle = skinLum(ink) > 128 ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.25)';
+  g.fillText(text, x + 0.35, cy + 0.45);
+  g.fillStyle = skinRGBA(ink);
+  g.fillText(text, x, cy + 0.1);
+  g.restore();
+}
+function skinSmoothTitles(img, up) {
+  const T = (bm, big, fn) => { if (bm && big) { try { fn(skinPixels(bm), big); } catch (e) { console.warn('smooth title:', e); } } };
+  // main window: titlebar.bmp, active row at y 0 and inactive at y 15, starting at x 27
+  T(img.titlebar, up.titlebar, (s, b) => {
+    for (const y of [0, 15]) {
+      skinTitleText(s, b, 27 + 20, 27 + 232, y, 14, 'WINAMP');
+      for (const x of [6, 244, 254, 264]) skinVectorize(s, b, 27 + x, y + 3, 9, 9);
+    }
+  });
+  // equalizer: eqmain.bmp, rows 134 and 149
+  T(img.eqmain, up.eqmain, (s, b) => {
+    for (const y of [134, 149]) {
+      skinTitleText(s, b, 20, 240, y, 14, 'WINAMP EQUALIZER');
+      for (const x of [254, 264]) skinVectorize(s, b, x, y + 3, 9, 9);
+    }
+  });
+  // playlist: pledit.bmp, the title piece (26..125) and the right corner with the buttons
+  T(img.pledit, up.pledit, (s, b) => {
+    for (const y of [0, 21]) {
+      skinTitleText(s, b, 26, 125, y, 20, 'WINAMP PLAYLIST');
+      for (const x of [153 + 4, 153 + 14]) skinVectorize(s, b, x, y + 3, 9, 9);
+    }
+  });
+}
+async function skinSmoothImages(img) {
+  const up = {}, url = {};
+  for (const [k, bm] of Object.entries(img)) { try { up[k] = skinUpscale(bm); } catch {} }
+  skinSmoothTitles(img, up);
+  for (const k of Object.keys(up)) {
+    try {
+      url[k] = URL.createObjectURL(await new Promise(res => up[k].toBlob(res, 'image/png')));
+    } catch {}
+  }
+  return { up, url };
+}
+// a picture in the CSS: the 4x one when Smooth edges is on (same size on screen), else the original
+const skinCss = u => (SKIN.smooth ? `image-set(url(${u}) ${SK_UP}x)` : `url(${u})`);
+// draw part of a skin picture (sizes in the skin's own pixels), from the 4x copy when there is one
+function skinDraw(c, key, sx, sy, sw, sh, dx, dy, dw, dh) {
+  const big = SKIN.smooth && SKIN.up[key], s = big ? SK_UP : 1;
+  c.drawImage(big || SKIN.img[key], sx * s, sy * s, sw * s, sh * s, dx, dy, dw, dh);
+}
 function skinCut(bm, x, y, w, h) {
   if (!bm || x + w > bm.width || y + h > bm.height) return '';
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  c.getContext('2d').drawImage(bm, x, y, w, h, 0, 0, w, h);
+  const big = SKIN.smooth && bm.__big, s = big ? SK_UP : 1;
+  const c = document.createElement('canvas'); c.width = w * s; c.height = h * s;
+  c.getContext('2d').drawImage(big || bm, x * s, y * s, w * s, h * s, 0, 0, w * s, h * s);
   return c.toDataURL();
 }
 function skinPixel(bm, x, y) {
@@ -85,7 +311,14 @@ async function skinApply(name) {
   const files = await unzipSkin(bytes.buffer ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes);
   if (!files['main.bmp']) throw new Error('this isn\'t a classic Winamp 2 skin (no main.bmp)');
   skinOff(true);
+  smoothSet(false);
   const { img, url } = await skinLoadImages(files);
+  // Smooth edges: the 4x pictures (the originals stay for colours read pixel by pixel)
+  const smooth = skinSmoothWanted();
+  let up = {}, url4 = {};
+  if (smooth) ({ up, url: url4 } = await skinSmoothImages(img));
+  for (const [k, big] of Object.entries(up)) img[k].__big = big;
+  SKIN.smooth = smooth;
   const pl = skinIni(skinText(files['pledit.txt']));
   const gx = img.genex;
   const col = {
@@ -113,14 +346,16 @@ async function skinApply(name) {
     gBL: skinCut(g, 0, 42, 125, 14), gBR: skinCut(g, 0, 57, 125, 14), gB: skinCut(g, 127, 72, 25, 14),
     gL: skinCut(g, 127, 42, 11, 29), gR: skinCut(g, 139, 42, 8, 29), gClose: skinCut(g, 148, 42, 9, 9),
   };
-  Object.assign(SKIN, { on: true, name, img, url, cut, colors: col, vis: skinVisColors(skinText(files['viscolor.txt'])) });
+  Object.assign(SKIN, { on: true, name, img, url: { ...url, ...Object.fromEntries(Object.entries(url4).map(([k, u]) => [k + '@4x', u])) }, up, smooth, cut, colors: col, vis: skinVisColors(skinText(files['viscolor.txt'])) });
   const r = document.documentElement.style;
-  for (const [k, u] of Object.entries(url)) r.setProperty('--sk-' + k, `url(${u})`);
-  for (const [k, u] of Object.entries(cut)) if (u) r.setProperty('--sc-' + k, `url(${u})`);
+  for (const [k, u] of Object.entries(url)) r.setProperty('--sk-' + k, url4[k] ? skinCss(url4[k]) : `url(${u})`);
+  for (const [k, u] of Object.entries(cut)) if (u) r.setProperty('--sc-' + k, smooth ? skinCss(u) : `url(${u})`);
   for (const [k, c] of Object.entries(col)) if (c) r.setProperty('--sk-c-' + k, c);
   let st = $('#skin-css'); if (!st) { st = document.createElement('style'); st.id = 'skin-css'; document.head.appendChild(st); }
   st.textContent = SKIN_CSS;
   document.body.classList.add('skinned');
+  document.body.classList.toggle('sk-smooth', smooth);
+  if (typeof smoothRedraw === 'function') smoothRedraw();   // (labels: a real font or pixel squares)
   document.body.classList.toggle('sk-gen', !!g && !!cut.gTL);
   document.body.classList.toggle('sk-pl', !!p && !!cut.plTL);
   document.body.classList.toggle('sk-eq', !!eq);
@@ -136,8 +371,10 @@ function skinOff(keepName) {
   const r = document.documentElement.style;
   for (const k of [...r]) if (k.startsWith('--sk-') || k.startsWith('--sc-')) r.removeProperty(k);
   $('#skin-css')?.remove();
-  document.body.classList.remove('skinned', 'sk-gen', 'sk-pl', 'sk-eq');
-  Object.assign(SKIN, { on: false, name: '', img: {}, url: {}, cut: {}, colors: {}, vis: [] });
+  document.body.classList.remove('skinned', 'sk-gen', 'sk-pl', 'sk-eq', 'sk-smooth');
+  const wasSmooth = SKIN.smooth;
+  Object.assign(SKIN, { on: false, name: '', img: {}, url: {}, up: {}, smooth: false, cut: {}, colors: {}, vis: [] });
+  if (wasSmooth && !keepName) smoothRedraw();
   if (typeof setLyricsTheme === 'function' && LS.get('lyrTheme', 'green') === 'skin') setLyricsTheme('skin', true);   // (shows Default)
   if (typeof setChatTheme === 'function' && (LS.get('chatTheme') || LS.get('lyrTheme', 'green')) === 'skin') setChatTheme('skin', true);
   if (!keepName) { LS.set('skin', ''); skinRefresh(); }
@@ -166,22 +403,22 @@ function skinEqSliders() {
 }
 // the time in the skin's digits (numbers.bmp, or nums_ex.bmp); false = no digits: Soranix's own
 function skinTime(c, m, s, lit, minus) {
-  const bm = SKIN.img.nums_ex || SKIN.img.numbers; if (!SKIN.on || !bm) return false;
+  const key = SKIN.img.nums_ex ? 'nums_ex' : 'numbers', bm = SKIN.img[key]; if (!SKIN.on || !bm) return false;
   c.clearRect(0, 0, c.canvas.width, c.canvas.height);
   if (!lit) return true;   // (paused: blinks, like Winamp)
   const str = String(m).padStart(2, '0') + String(s).padStart(2, '0');
-  [12, 24, 42, 54].forEach((x, i) => c.drawImage(bm, +str[i] * 9, 0, 9, 13, x, 1, 9, 13));
-  if (minus) { if (SKIN.img.nums_ex) c.drawImage(bm, 99, 0, 9, 13, 0, 1, 9, 13); else c.drawImage(bm, 20, 6, 5, 1, 2, 7, 5, 1); }
+  [12, 24, 42, 54].forEach((x, i) => skinDraw(c, key, +str[i] * 9, 0, 9, 13, x, 1, 9, 13));
+  if (minus) { if (SKIN.img.nums_ex) skinDraw(c, key, 99, 0, 9, 13, 0, 1, 9, 13); else skinDraw(c, key, 20, 6, 5, 1, 2, 7, 5, 1); }
   return true;
 }
 // the equalizer's curve, in the skin's colours over its graph
 function skinEqCurve(c, W, H, pts) {
   if (!SKIN.on || !SKIN.img.eqmain) return false;
   c.clearRect(0, 0, W, H);
-  c.drawImage(SKIN.img.eqmain, 0, 294, 113, 19, 0, 0, W, H);
+  skinDraw(c, 'eqmain', 0, 294, 113, 19, 0, 0, W, H);
   // preamp line
   const pre = Math.round((H - 2) * (12 - EQS.pre) / 24 + 1);
-  c.drawImage(SKIN.img.eqmain, 0, 314, 113, 1, 0, pre, W, 1);
+  skinDraw(c, 'eqmain', 0, 314, 113, 1, 0, pre, W, 1);
   for (let x = 0; x < W; x++) {
     let k = 0; while (k < 8 && pts[k + 1][0] < x) k++;
     const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], t = Math.max(0, Math.min(1, (x - x0) / (x1 - x0))), sm = t * t * (3 - 2 * t);
@@ -202,17 +439,26 @@ async function skinItems() {
   const item = n => ({ label: n.replace(/\.(wsz|zip)$/i, '').replace(/_/g, ' '), check: SKIN.name === n, fn: () => skinUse(n) });
   const mine = SKIN_LIST.filter(n => !SKIN_BUILTIN.includes(n));
   return [
-    { label: 'Soranix (no skin)', check: !SKIN.on, fn: () => { skinOff(); showMsg('SKIN: SORANIX', 1500); } },
+    { label: 'Soranix (no skin)', check: !SKIN.on && !SMOOTH.on, fn: () => { skinOff(); smoothSet(false); showMsg('SKIN: SORANIX', 1500); } },
+    { label: 'Soranix Smooth', check: !SKIN.on && SMOOTH.on, fn: () => { skinOff(); smoothSet(true); showMsg('SKIN: SORANIX SMOOTH', 1500); } },
     // the classic one and its colours first, then the rest that come with Soranix
     ...SKIN_BUILTIN.filter(n => /^Classic\b/i.test(n)).sort((a, b) => (b === SKIN_DEFAULT) - (a === SKIN_DEFAULT)).map(item),
     ...SKIN_BUILTIN.filter(n => !/^Classic\b/i.test(n)).map(item),
     ...(mine.length ? ['-', ...mine.map(item)] : []),
+    '-',
+    { label: 'Smooth edges (no pixel stairs)', check: skinSmoothWanted(), fn: skinSmoothToggle },
     '-',
     { label: 'Get skins (Winamp Skin Museum)...', fn: () => window.open('https://skins.webamp.org/', '_blank') },
     { label: 'Load a skin file (.wsz)...', fn: skinPickFile },
     { label: 'Open the skins folder', fn: () => window.desktop.skins('folder') },
     SKIN.on && SKIN_LIST.includes(SKIN.name) && { label: `Remove "${SKIN.name.replace(/\.(wsz|zip)$/i, '')}"...`, fn: skinRemove },
   ].filter(Boolean);
+}
+async function skinSmoothToggle() {
+  const on = !skinSmoothWanted();
+  LS.set('skinSmooth', on);
+  if (SKIN.on) await skinUse(SKIN.name);
+  showMsg(on ? 'SKIN: SMOOTH EDGES ON' : 'SKIN: SMOOTH EDGES OFF', 1800);
 }
 async function skinUse(n) {
   try { await skinApply(n); showMsg('SKIN: ' + n.replace(/\.(wsz|zip)$/i, '').replace(/_/g, ' ').toUpperCase(), 2000); }
@@ -245,12 +491,15 @@ function skinStart() {
   // Soranix wears the Classic skin by default (once for everyone; "Soranix (no skin)" in
   // Skins still takes it off, and that choice stays)
   if (!LS.get('skinDefV1')) { LS.set('skinDefV1', true); if (!LS.get('skin', '')) LS.set('skin', SKIN_DEFAULT); }
+  // Soranix Smooth (no .wsz worn): on before the windows show
+  if (!LS.get('skin', '') && LS.get('theme', '') === 'smooth') smoothSet(true, false);
   const n = LS.get('skin', ''); if (n) SKIN.ready = skinApply(n).catch(e => { console.warn('skin:', e); window.__skinErr = String(e?.stack || e); skinOff(); });
 }
 
 /* ---- the skin's look. Positions are Winamp 2's (the body starts under the 14 px title bar). */
 const SKIN_CSS = `
 body.skinned .classic .zoom, body.skinned .classic .title, body.skinned .classic .body{image-rendering:pixelated}
+body.skinned.sk-smooth .classic .zoom, body.skinned.sk-smooth .classic .title, body.skinned.sk-smooth .classic .body, body.skinned.sk-smooth canvas, body.skinned.sk-smooth .win{image-rendering:auto}
 /* ===== main window (main.bmp, titlebar.bmp, cbuttons.bmp...) ===== */
 body.skinned #w-main:not(.minibar):not(.shaded) .zoom{background:var(--sk-main) 0 0 no-repeat;border:none;box-shadow:none;height:116px}
 body.skinned #w-main:not(.minibar) .title{position:relative;padding:0;background:var(--sk-titlebar) -27px 0 no-repeat}

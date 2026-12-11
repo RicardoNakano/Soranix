@@ -23,6 +23,7 @@ files:
   - "!build.js"
   - index.html
   - style.css
+  - smooth.css
   - manifest.json
   - package.json
   - icons/*.png
