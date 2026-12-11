@@ -525,7 +525,7 @@ function digit(c, x, d, lit) {
 }
 let lastTimeKey = '';
 function drawTime() {
-  const cv = $('#timecv'), c = cv.getContext('2d');
+  const cv = $('#timecv'), { c } = smoothCanvas(cv);
   const has = !!S.track && !S.stopped;
   const blinkOff = has && S.paused && Math.floor(performance.now() / 500) % 2;
   const ms = S.remaining ? S.dur - curPos() : curPos();
@@ -535,6 +535,7 @@ function drawTime() {
   if (key === lastTimeKey) return; // nothing changed: no repaint
   lastTimeKey = key;
   if (skinTime(c, m, s, lit, S.remaining)) return;   // (a skin: its own digits)
+  if (smoothTime(c, m, s, has, lit, S.remaining)) return;   // (the Smooth theme: a real font)
   c.clearRect(0, 0, cv.width, cv.height);
   c.fillStyle = lit && S.remaining ? '#00e000' : '#0b2a0b'; c.fillRect(1, 7, 5, 2);
   const str = String(m).padStart(2, '0') + String(s).padStart(2, '0');
@@ -546,8 +547,25 @@ function drawTime() {
    this is a simulated analyzer that moves with play/pause. */
 const vis = { bars: new Array(19).fill(0), peaks: new Array(19).fill(0), phase: [...Array(19)].map(() => Math.random() * 6.28) };
 let visIdle = false;
+/* one analyser bar (and its falling peak): pixel rows in the classic look, a rounded glowing bar in Smooth */
+function visBar(c, i, H) {
+  const x = i * 4;
+  if (SMOOTH.on) {
+    const bh = vis.bars[i] * H;
+    if (bh > 0.3) {
+      const g = c.createLinearGradient(0, H, 0, 0);
+      g.addColorStop(0, smoothAccent(0.95)); g.addColorStop(0.6, smoothAccent(0.75)); g.addColorStop(1, '#fff6');
+      c.fillStyle = g; c.beginPath(); c.roundRect(x + 0.25, H - bh, 2.5, bh, [1, 1, 0, 0]); c.fill();
+    }
+    if (vis.peaks[i] > 0.02) { c.fillStyle = '#ffffffb0'; c.beginPath(); c.roundRect(x + 0.25, H - 0.8 - vis.peaks[i] * (H - 1), 2.5, 0.8, 0.4); c.fill(); }
+    return;
+  }
+  const bh = Math.round(vis.bars[i] * H);
+  for (let y = 0; y < bh; y++) { const f = y / H; c.fillStyle = f > 0.8 ? '#e02000' : f > 0.55 ? '#e0c000' : '#00c000'; c.fillRect(x, H - 1 - y, 3, 1); }
+  if (vis.peaks[i] > 0.02) { c.fillStyle = '#a8a8c8'; c.fillRect(x, H - 1 - Math.round(vis.peaks[i] * (H - 1)), 3, 1); }
+}
 function drawVis() {
-  const cv = $('#viscv'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  const cv = $('#viscv'), { c, W, H } = smoothCanvas(cv);
   const playing = S.track && !S.paused && !S.stopped, t = performance.now() / 1000;
   const settled = !playing && vis.bars.every(b => b < 0.01) && vis.peaks.every(p => p < 0.02);
   if (settled && visIdle) return; // already blank: no repaint
@@ -573,9 +591,7 @@ function drawVis() {
     }
     vis.bars[i] = target > vis.bars[i] ? target : Math.max(0, vis.bars[i] - 0.05);
     vis.peaks[i] = vis.bars[i] > vis.peaks[i] ? vis.bars[i] : Math.max(0, vis.peaks[i] - 0.012);
-    const bh = Math.round(vis.bars[i] * H), x = i * 4;
-    for (let y = 0; y < bh; y++) { const f = y / H; c.fillStyle = f > 0.8 ? '#e02000' : f > 0.55 ? '#e0c000' : '#00c000'; c.fillRect(x, H - 1 - y, 3, 1); }
-    if (vis.peaks[i] > 0.02) { c.fillStyle = '#a8a8c8'; c.fillRect(x, H - 1 - Math.round(vis.peaks[i] * (H - 1)), 3, 1); }
+    visBar(c, i, H);
   }
 }
 function drawMarquee(now) {
@@ -3898,7 +3914,8 @@ function setPx(el, text, bold = el?.dataset?.pxBold === '1') {
   text = String(text ?? '');
   el.dataset.txt = text;
   el.setAttribute('aria-label', text);
-  const svg = text === '' ? '' : pxSVG(text, bold);
+  // the Smooth theme (Skins > Soranix Smooth) writes labels in a real font instead of pixel squares
+  const svg = text === '' ? '' : smoothOn() ? null : pxSVG(text, bold);
   if (svg === null) { el.classList.add('pxfallback'); el.textContent = text; }
   else { el.classList.remove('pxfallback'); el.innerHTML = svg; }
 }
@@ -4337,9 +4354,7 @@ function drawRealVis(c, W, H) {
     const target = Math.min(1, m / 230);
     vis.bars[i] = target > vis.bars[i] ? target : Math.max(0, vis.bars[i] - 0.06);
     vis.peaks[i] = vis.bars[i] > vis.peaks[i] ? vis.bars[i] : Math.max(0, vis.peaks[i] - 0.012);
-    const bh = Math.round(vis.bars[i] * H), x = i * 4;
-    for (let y = 0; y < bh; y++) { const f = y / H; c.fillStyle = f > 0.8 ? '#e02000' : f > 0.55 ? '#e0c000' : '#00c000'; c.fillRect(x, H - 1 - y, 3, 1); }
-    if (vis.peaks[i] > 0.02) { c.fillStyle = '#a8a8c8'; c.fillRect(x, H - 1 - Math.round(vis.peaks[i] * (H - 1)), 3, 1); }
+    visBar(c, i, H);
   }
 }
 if (window.desktop) setTimeout(() => startAudioCapture(), 1500);
@@ -5687,11 +5702,20 @@ function eqDraw() {
     s.title = `${name}: ${v > 0 ? '+' : ''}${v.toFixed(1)} dB (double-click: 0, wheel: ±1)`;
   });
   // the curve: a smooth line through the sliders, as Winamp draws it
-  const cv = $('#eqcv'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  const cv = $('#eqcv'), { c, W, H } = smoothCanvas(cv);
   c.clearRect(0, 0, W, H);
   const y = db => (H - 2) * (12 - db) / 24 + 1, pts = EQS.bands.map((v, i) => [2 + i * (W - 5) / 9, y(v)]);
   skinEqSliders();
   if (skinEqCurve(c, W, H, pts)) return;   // (a skin: its graph and colours)
+  if (smoothOn()) {   // (Smooth: faint guides, a soft curve through the sliders)
+    c.fillStyle = '#ffffff14'; c.fillRect(0, y(0) - 0.25, W, 0.5);
+    c.strokeStyle = EQS.on ? smoothAccent(1, smoothHue()) : '#8a8ca8'; c.lineWidth = 1.2; c.lineJoin = c.lineCap = 'round';
+    c.shadowColor = EQS.on ? smoothAccent(0.8, smoothHue()) : 'transparent'; c.shadowBlur = 3;
+    c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2; c.bezierCurveTo(mx, y0, mx, y1, x1, y1); }
+    c.stroke(); c.shadowBlur = 0;
+    return;
+  }
   c.fillStyle = '#9497b4';
   for (const [x] of pts) c.fillRect(Math.round(x), 0, 1, H);
   c.strokeStyle = EQS.on ? '#f0d020' : '#a09a60'; c.lineWidth = 1; c.beginPath();
