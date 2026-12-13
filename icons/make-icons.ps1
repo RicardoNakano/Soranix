@@ -1,6 +1,8 @@
 # Builds Soranix's icons from icons\logo-source.webp using Windows' own image codecs
 # (no extra installs): makes the outer white background transparent, then writes
 # PNGs for the app window / taskbar and a multi-size soranix.ico for shortcuts.
+# -Source picks another picture in this folder (the gold logo: logo-gold.png, see recolor-logo.ps1).
+param([string]$Source = 'logo-source.webp')
 Add-Type -AssemblyName PresentationCore, WindowsBase
 Add-Type -ReferencedAssemblies PresentationCore, WindowsBase, System.Xaml -TypeDefinition @'
 using System;
@@ -99,6 +101,6 @@ public static class IconMaker {
 }
 '@
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-[IconMaker]::Build((Join-Path $dir 'logo-source.webp'), $dir)
+[IconMaker]::Build((Join-Path $dir $Source), $dir)
 Get-ChildItem $dir -Filter 'icon-*.png' | Select-Object Name, Length
 Get-Item (Join-Path $dir 'soranix.ico') | Select-Object Name, Length
