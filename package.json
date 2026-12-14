@@ -1,18 +1,22 @@
 {
   "name": "soranix",
-  "version": "1.0.345",
+  "version": "1.0.347",
   "private": true,
   "license": "MIT",
   "description": "Classic-style desktop player for your Spotify account",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "node build.js"
+    "build": "node build.js",
+    "i18n:check": "node scripts/check-i18n.cjs",
+    "test": "node --test \"test/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"*.js\" --test-coverage-exclude=\"test/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info \"test/*.test.js\" && node scripts/coverage-report.js --lcov lcov.info --base \"$(git merge-base HEAD origin/main)\""
   },
   "devDependencies": {
+    "acorn": "^8.15.0",
     "electron": "github:castlabs/electron-releases#v45.2.1+wvcus",
     "milkdrop-preset-converter": "^0.1.2",
-    "rcedit": "^5.0.2"
+    "resedit": "^3.1.1"
   },
   "dependencies": {
     "butterchurn": "^2.6.7",

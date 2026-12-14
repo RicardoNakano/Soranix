@@ -7,7 +7,12 @@ installer/obj/
 # downloaded tools (WiX)
 tools/
 
+# built on the Mac by the workflow (helpers/voice.swift)
+helpers/voice-mac
+
 # logs and local files
+.DS_Store
 *.log
 .env
 .claude/
+lcov.info

@@ -27,9 +27,9 @@ jobs:
       EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
       EVS_NO_ASK: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -39,7 +39,7 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: runner.os == 'macOS'
         with:
           python-version: "3.12"
@@ -109,7 +109,7 @@ jobs:
           node scripts/update-test.js dist/*-arm64.dmg apps/Soranix.app/Contents/MacOS/Soranix
           codesign --verify --deep apps/Soranix.app
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-${{ matrix.name }}
@@ -120,7 +120,7 @@ jobs:
         if: runner.os == 'macOS' && env.EVS_ACCOUNT_NAME == ''
         run: echo "::warning::No EVS_ACCOUNT_NAME secret, so the Mac build is not VMP-signed and Spotify will not play in it."
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: ${{ matrix.files }}
@@ -131,8 +131,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci
@@ -147,9 +147,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           pattern: Soranix-*

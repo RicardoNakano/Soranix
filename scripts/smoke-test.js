@@ -1,5 +1,6 @@
-// Used by .github/workflows/build-mac-linux.yml: starts a built Soranix and checks that the player
-// page really loads (a running process isn't enough: a missing file can stop it before that).
+// Used by .github/workflows/build-mac-linux.yml and build-windows.yml: starts a built Soranix and
+// checks that the player page really loads (a running process isn't enough: a missing file can
+// stop it before that).
 //   node scripts/smoke-test.js <name> <program> [its arguments]
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');

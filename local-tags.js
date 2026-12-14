@@ -146,9 +146,17 @@ function parseMp3(fd, size, wantCover) {
 /* ---- FLAC ---- */
 function parseFlac(fd, size, wantCover) {
   const out = {};
-  const sig = readSlice(fd, 0, 4);
+  // an ID3v2 tag (or a few) can come before the FLAC stream (some taggers, C2PA content
+  // credentials): skip them, as ffmpeg does
+  let start = 0;
+  for (let n = 0; n < 4; n++) {
+    const id3 = readSlice(fd, start, 10);
+    if (id3.length < 10 || id3.toString('ascii', 0, 3) !== 'ID3') break;
+    start += 10 + syncsafe(id3, 6) + (id3[5] & 0x10 ? 10 : 0);
+  }
+  const sig = readSlice(fd, start, 4);
   if (sig.toString('ascii') !== 'fLaC') return out;
-  let pos = 4;
+  let pos = start + 4;
   for (let iter = 0; iter < 64 && pos + 4 <= size; iter++) {
     const hdr = readSlice(fd, pos, 4);
     const last = (hdr[0] & 0x80) !== 0;
@@ -163,7 +171,7 @@ function parseFlac(fd, size, wantCover) {
         out.khz = Math.round(sr / 1000);
         if (totalSamples > 0) {
           out.dur = Math.round((totalSamples / sr) * 1000);
-          if (out.dur > 1000) out.kbps = Math.round((size * 8) / out.dur);
+          if (out.dur > 1000) out.kbps = Math.round(((size - start) * 8) / out.dur);
         }
       }
     } else if (type === 4 && len < 1024 * 1024) {

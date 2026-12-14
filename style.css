@@ -300,7 +300,7 @@ input:not([type]):focus{box-shadow:inset 0 0 0 1px #0a0}
 .lib-dl{margin-left:auto;width:24px;height:22px;font-size:14px;line-height:20px;padding:0}
 .lib-dl + .lyr-btn{margin-left:2px}
 .lib-dl:disabled{opacity:.5;cursor:progress}
-.npbtn{display:flex;align-items:center;gap:5px;height:20px;padding:0 9px 0 6px;cursor:pointer;
+.npbtn{white-space:nowrap;display:flex;align-items:center;gap:5px;height:20px;padding:0 9px 0 6px;cursor:pointer;
   font:bold 11px/18px var(--font);color:#e6e8f2;border:1px solid #000;
   background:linear-gradient(#5b5e78,#34364a);box-shadow:inset 1px 1px 0 #8a8daa}
 .npbtn i{width:6px;height:6px;background:#2a4a2a;border:1px solid #000}
@@ -577,6 +577,9 @@ html.desktop .win{filter:drop-shadow(0 3px 6px #0007)}
 /* Queue window: list has its own height so the window can be resized with the corner grip */
 #w-qu .upn-body{height:auto}
 #qu-list{flex:none;height:79px}
+/* Up Next window: the same */
+#w-eq .upn-body{height:auto}
+#upn-list{flex:none;height:79px}
 /* Visualizer window: the picture has its own height, so the corner grip resizes it */
 #w-vz .upn-body{height:auto}
 #vz-cv{display:block;flex:none;width:100%;height:116px;background:#000;border:1px solid #000;box-shadow:1px 1px 0 var(--hi);cursor:pointer}
@@ -729,6 +732,9 @@ body.mini-mode .maingrip{display:none}
 /* (only the Choose your music buttons: in SoundCloud mode the whole page is .svc-sc) */
 .svc-btn.svc-sc i{background:#ff9f27;box-shadow:0 0 4px #ff9f27}
 .svc-btn.svc-nd i{background:#b07cff;box-shadow:0 0 4px #b07cff}
+.svc-btn.svc-px i{background:#e5a00d;box-shadow:0 0 4px #e5a00d}
+.svc-btn.svc-rb i{background:#2ee6a8;box-shadow:0 0 4px #2ee6a8}
+.svc-btn.svc-pd i{background:#4f7bff;box-shadow:0 0 4px #4f7bff}
 .dlg.svc-dlg{width:480px}   /* Choose your music: two services a row */
 .svc-btn:focus{outline:1px dotted #fff;outline-offset:-4px}
 .svc-remember{display:flex;gap:6px;align-items:center;justify-content:center;color:#c8cad8;font-size:12px}
@@ -746,6 +752,9 @@ body.mini-mode .maingrip{display:none}
 .svc-toggle.on-lf .knob{left:calc(60% + 1px)}
 .svc-toggle.on-nd .knob{left:calc(80% + 1px)}
 .svc-toggle.on-nd span[data-s=nd]{color:#b07cff;text-shadow:0 0 4px #a7f8}
+/* Plex: PL in its orange, EX in white (like its logo's two colours) */
+.svc-toggle.on-px span[data-s=px] b{color:#e5a00d;text-shadow:0 0 4px #e5a00d88}
+.svc-toggle.on-px span[data-s=px] b+b{color:#fff;text-shadow:none}
 .svc-toggle.on-sc span[data-s=sc]{color:#ff9f27;text-shadow:0 0 4px #f928}
 .svc-toggle.on-lf span[data-s=lf]{color:#4cc9f0;text-shadow:0 0 4px #4cf8}
 .svc-toggle.on-spotify span[data-s=spotify]{color:#3f3;text-shadow:0 0 4px #0f08}
@@ -753,7 +762,7 @@ body.mini-mode .maingrip{display:none}
 .svc-toggle span:hover{color:#fff}
 .svc-foot-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
 .svc-foot-row .dlg-note{margin:0}
-.svc-local-btn{flex:none;color:#4cc9f0;font-weight:bold;padding:4px 12px;white-space:nowrap}
+.svc-foot-row .btn{flex:none;white-space:nowrap;margin-left:auto}
 /* Now Playing > Video (YouTube Music only) and Comments (YouTube Music / SoundCloud only) */
 #np-video,#np-chat{display:none}
 body.svc-ytm #np-video{display:flex}
@@ -771,6 +780,12 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 /* the player's logo on the Choose your music buttons (red copy set by ytm.js) */
 .svc-btn i.svc-logo{width:22px;height:22px;border:none;box-shadow:none;background:url(icons/badge.png) 0 0/22px 22px no-repeat;image-rendering:pixelated;filter:drop-shadow(1px 1px 0 #0006)}
 .svc-pick .svc-btn{flex:1;white-space:nowrap;padding:0 12px;min-width:0}
+.svc-pick .svc-btn:last-child:nth-child(odd){grid-column:1/-1}   /* an odd one out fills its row */
+/* "Your music services": a tick box on each button */
+.svc-tick .svc-btn{justify-content:flex-start}
+.svc-box{flex:none;width:13px;height:13px;background:#000;border:1px solid #000;box-shadow:1px 1px 0 #fff6;font:bold 13px/12px var(--font);color:#3f3;text-align:center}
+.svc-tick .svc-btn[aria-checked=true] .svc-box::after{content:'\2713'}
+.svc-tick .svc-btn[aria-checked=false] .svc-logo{filter:grayscale(1) opacity(.5)}
 .svc-btn i.svc-logo{flex:none}   /* never squeezed by a long label */
 /* YouTube Music > Discover: a grid of covers */
 .ytcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:14px 12px;padding:12px}
@@ -791,9 +806,15 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .grid tr.cur.svc-sc td,.plrow.cur.svc-sc .t,.plrow.cur.svc-sc .d{color:#ffd9a8}
 .grid tr.svc-lf td,.plrow.svc-lf .t,.plrow.svc-lf .d{color:#4cc9f0}
 .grid tr.cur.svc-lf td,.plrow.cur.svc-lf .t,.plrow.cur.svc-lf .d{color:#c4f1ff}
-.grid tr.sel.svc-sp td,.grid tr.sel.svc-yt td,.grid tr.sel.svc-sc td,.grid tr.sel.svc-lf td,.grid tr.sel.svc-nd td{color:#fff}
+.grid tr.sel.svc-sp td,.grid tr.sel.svc-yt td,.grid tr.sel.svc-sc td,.grid tr.sel.svc-lf td,.grid tr.sel.svc-nd td,.grid tr.sel.svc-px td,.grid tr.sel.svc-rb td,.grid tr.sel.svc-pd td{color:#fff}
 .grid tr.svc-nd td,.plrow.svc-nd .t,.plrow.svc-nd .d{color:#b07cff}
 .grid tr.cur.svc-nd td,.plrow.cur.svc-nd .t,.plrow.cur.svc-nd .d{color:#e8dcff}
+.grid tr.svc-px td,.plrow.svc-px .t,.plrow.svc-px .d{color:#e5a00d}
+.grid tr.cur.svc-px td,.plrow.cur.svc-px .t,.plrow.cur.svc-px .d{color:#ffebad}
+.grid tr.svc-rb td,.plrow.svc-rb .t,.plrow.svc-rb .d{color:#2ee6a8}
+.grid tr.cur.svc-rb td,.plrow.cur.svc-rb .t,.plrow.cur.svc-rb .d{color:#c9ffec}
+.grid tr.svc-pd td,.plrow.svc-pd .t,.plrow.svc-pd .d{color:#4f7bff}
+.grid tr.cur.svc-pd td,.plrow.cur.svc-pd .t,.plrow.cur.svc-pd .d{color:#dbe4ff}
 /* ---------------- My playlists window (your own lists, Spotify + YouTube Music) ---------------- */
 .mxwin{width:640px;height:400px}
 .mx-body{flex:1;display:flex;flex-direction:column;gap:6px;min-height:0;padding:6px}
@@ -809,11 +830,11 @@ html.no-rowart .grid th.num,html.no-rowart .grid td.num{width:36px}   /* Setting
 .mx-list{display:flex;align-items:center;gap:6px;padding:3px 6px;cursor:default;color:#d6d8e6;font:12px/16px var(--font)}
 .mx-list .n{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mx-list .c b{font-weight:normal;font-size:10px}
-.mx-list .c .svc-sp{color:#2fd52f}.mx-list .c .svc-yt{color:#ff3b3b}.mx-list .c .svc-sc{color:#ff9f27}.mx-list .c .svc-lf{color:#4cc9f0}.mx-list .c .svc-nd{color:#b07cff}
+.mx-list .c .svc-sp{color:#2fd52f}.mx-list .c .svc-yt{color:#ff3b3b}.mx-list .c .svc-sc{color:#ff9f27}.mx-list .c .svc-lf{color:#4cc9f0}.mx-list .c .svc-nd{color:#b07cff}.mx-list .c .svc-px{color:#e5a00d}.mx-list .c .svc-rb{color:#2ee6a8}.mx-list .c .svc-pd{color:#4f7bff}
 .mx-list.sel{background:#0000c6;color:#fff}
 .mx-song{display:flex;gap:8px;padding:1px 6px;font:12px/18px var(--font);cursor:default}
 .mx-song .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mx-song.svc-sp{color:#2fd52f}.mx-song.svc-yt{color:#ff3b3b}.mx-song.svc-sc{color:#ff9f27}.mx-song.svc-lf{color:#4cc9f0}.mx-song.svc-nd{color:#b07cff}
+.mx-song.svc-sp{color:#2fd52f}.mx-song.svc-yt{color:#ff3b3b}.mx-song.svc-sc{color:#ff9f27}.mx-song.svc-lf{color:#4cc9f0}.mx-song.svc-nd{color:#b07cff}.mx-song.svc-px{color:#e5a00d}.mx-song.svc-rb{color:#2ee6a8}.mx-song.svc-pd{color:#4f7bff}
 .mx-song.sel{background:#0000c6;color:#fff}
 .mx-empty{color:#8a8ea8;padding:10px;font:12px/1.5 var(--font)}
 .mx-foot{display:flex;align-items:center;gap:4px;flex-wrap:wrap}

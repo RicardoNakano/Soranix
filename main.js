@@ -8,7 +8,7 @@
 const { app, BrowserWindow, components, screen, ipcMain, shell, Menu, session, webFrameMain, Notification, Tray, dialog } = require('electron');
 const { PLAYABLE_EXT, UNSUPPORTED_EXT, MIME_BY_EXT, readTags } = require('./local-tags');
 const http = require('http');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -21,14 +21,60 @@ const IS_MAC = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
 // what starts Soranix again (an AppImage runs from a temporary folder that's gone once it closes)
 const APP_EXE = process.env.APPIMAGE || process.execPath;
+// Portable mode: with a file "portable.txt" next to Soranix (or SORANIX_PORTABLE=1), logins, settings,
+// cache, logs and temporary files are kept in a "data" folder there, not in this computer's own folders.
+// (a folder called "data" alone isn't enough: it could be anybody's. Before everything that reads a path)
+const IS_PORTABLE = (() => {
+  const exeDir = IS_MAC && /\/Contents\/MacOS\/[^/]+$/.test(APP_EXE)
+    ? path.resolve(path.dirname(APP_EXE), '../../..')
+    : path.dirname(APP_EXE);
+  if (process.env.SORANIX_PORTABLE !== '1' && !fs.existsSync(path.join(exeDir, 'portable.txt'))) return false;
+  try {
+    const dataDir = path.join(exeDir, 'data'), tmpDir = path.join(dataDir, 'soranix-tmp');
+    fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+    fs.accessSync(dataDir, fs.constants.W_OK);
+    app.setPath('userData', dataDir);
+    app.setPath('sessionData', dataDir);
+    app.setPath('temp', tmpDir);
+    app.setPath('logs', path.join(dataDir, 'logs'));
+    app.setPath('crashDumps', path.join(dataDir, 'crashDumps'));
+    process.env.SORANIX_PORTABLE = '1';   // (downloads.js looks at it)
+    return true;
+  } catch (e) {   // (a folder Soranix may not write to: the usual places)
+    console.warn('[portable] not possible here:', e.message);
+    delete process.env.SORANIX_PORTABLE;
+    return false;
+  }
+})();
+// its temporary files (a download's cookies can be among them) don't stay behind
+const clearPortableTmp = () => {
+  if (!IS_PORTABLE) return;
+  const dir = path.join(app.getPath('userData'), 'soranix-tmp');
+  try { for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch {}
+};
+const LANGUAGE_FILE = path.join(app.getPath('userData'), 'language.json');
+const normalizeLanguageCode = code => String(code || 'en').trim().replace(/_/g, '-').toLowerCase();
+const LANGUAGES = (() => { try { return Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(path.join(ROOT, 'locales', 'languages.json'), 'utf8'))).map(([code, name]) => [normalizeLanguageCode(code), name])); } catch { return { en: 'English' }; } })();
+const resolveLanguageCode = code => {
+  const full = normalizeLanguageCode(code);
+  if (Object.hasOwn(LANGUAGES, full)) return full;
+  const base = full.split('-')[0];
+  return Object.hasOwn(LANGUAGES, base) ? base : 'en';
+};
+const systemLanguage = resolveLanguageCode(app.getLocale?.() || 'en');
+let APP_LANGUAGE = (() => { try { return resolveLanguageCode(JSON.parse(fs.readFileSync(LANGUAGE_FILE, 'utf8')).language || systemLanguage); } catch { return systemLanguage; } })();
+let APP_TRANSLATIONS = (() => { try { return APP_LANGUAGE === 'en' ? {} : JSON.parse(fs.readFileSync(path.join(ROOT, 'locales', APP_LANGUAGE + '.json'), 'utf8')); } catch { APP_LANGUAGE = 'en'; return {}; } })();
+const nativeText = source => APP_LANGUAGE === 'en' ? source : (APP_TRANSLATIONS[source] || source);
+let refreshNativeMenus = () => {};
+let refreshTrayMenu = () => {};
 const ICON = path.join(ROOT, 'icons', IS_WIN ? 'soranix.ico' : 'icon-512.png');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp',
 };
 // only the app's own files are served (never node_modules or anything else in the folder)
-const PUBLIC = new Set(['index.html', 'app.js', 'ytm.js', 'spf.js', 'local.js', 'chat.js', 'navidrome.js', 'import-dl.js', 'skin.js', 'versions.js', 'style.css', 'smooth.css', 'manifest.json']);
-const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel);
+const PUBLIC = new Set(['index.html', 'i18n.js', 'locales/languages.json', 'app.js', 'ytm.js', 'spf.js', 'local.js', 'chat.js', 'navidrome.js', 'plex.js', 'radio.js', 'pandora.js', 'import-dl.js', 'skin.js', 'versions.js', 'style.css', 'smooth.css', 'manifest.json']);
+const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel) || /^locales\/[a-z]{2,3}(?:-[a-z0-9]{2,8})*\.json$/i.test(rel);
 // where updates come from (GitHub releases of this repository, nothing else)
 const REPO = 'mixooo/Soranix';
 const fromRepo = u => typeof u === 'string' && u.startsWith(`https://github.com/${REPO}/releases/download/`);
@@ -54,6 +100,18 @@ function openLink(url) {
 }
 
 let lfServe = null;
+// The bytes a Range header asks for, of a file of total bytes: [start, end] (from 0), or null if
+// they can't be served (416). "bytes=500-" from byte 500 on; "bytes=-500" the last 500 bytes.
+function byteRange(range, total) {
+  const rm = /bytes=(\d*)-(\d*)/.exec(range);
+  if (rm && !rm[1] && rm[2]) {
+    const last = parseInt(rm[2], 10);
+    return last > 0 && total > 0 ? [Math.max(0, total - last), total - 1] : null;
+  }
+  const start = rm && rm[1] ? parseInt(rm[1], 10) : 0;
+  const end = rm && rm[2] ? Math.min(total - 1, parseInt(rm[2], 10)) : total - 1;
+  return start >= total || start > end ? null : [start, end];
+}
 function startServer() {
   return new Promise((resolve, reject) => {
     const srv = http.createServer((req, res) => {
@@ -201,7 +259,9 @@ const PORTED = IS_WIN ? null : require('./mac-linux.js');
 let win = null;   // the see-through layer that draws every Soranix window
 let host = null;  // small player-sized window: the one the taskbar and Alt-Tab show
 if (IS_WIN) app.setAppUserModelId('Soranix');
-if (!app.requestSingleInstanceLock()) app.quit();
+const FIRST_COPY = app.requestSingleInstanceLock();
+if (!FIRST_COPY) app.quit();
+else clearPortableTmp();   // (only the first copy: another one still uses them)
 // (started again while this copy is closing: its windows may be gone already, so they're checked first)
 // a music link Soranix was started with (spotify: links, when Settings > Links sends them here)
 const linkArg = argv => (argv || []).find(a => /^spotify:/i.test(a) || /^https?:\/\/(open\.spotify\.com|music\.youtube\.com|(www\.)?soundcloud\.com)\//i.test(a)) || '';
@@ -264,8 +324,14 @@ function minimizePlayer() {
 }
 // Soranix's close (its X, Alt+F4): to the tray when Close to tray is on (keeps playing), else quit
 let appQuitting = false;
-app.on('before-quit', () => { appQuitting = true; });
+app.on('before-quit', () => {
+  appQuitting = true;
+  if (FIRST_COPY) clearPortableTmp();
+});
 function closePlayer() { if (TRAY.tray && tray) hideToTray(); else quitApp(); }
+// Quit; if something still holds Soranix open a few seconds later, end it anyway, so it never
+// stays in Task Manager (or keeps playing) after being closed.
+function quitApp() { app.quit(); setTimeout(() => app.exit(0), 3000); }
 function hideToTray() {
   if (win && !win.isDestroyed()) { layerOn(false); win.hide(); }
   if (host && !host.isDestroyed()) { host.setSkipTaskbar(true); host.hide(); }
@@ -301,8 +367,16 @@ app.whenReady().then(async () => {
   // page unless the response allows it. Allow it, so Soranix waits exactly as long as asked.
   // (Electron keeps only one such hook, so it also lets the page read Deezer's public
   // "related artists" lists, used for the mix of similar music after a searched song.)
-  session.defaultSession.webRequest.onHeadersReceived({ urls: ['https://api.spotify.com/*', 'https://api.deezer.com/*'] }, (d, cb) => {
+  // Radio: most stations don't say that another page may read their sound, and the equalizer gets
+  // only silence then. Once a station plays, the sound the page loads (nothing else) is allowed.
+  const setHeaderHook = urls => session.defaultSession.webRequest.onHeadersReceived({ urls }, (d, cb) => {
     const h = d.responseHeaders || {};
+    if (d.resourceType === 'media') {
+      for (const k of Object.keys(h)) if (/^access-control-allow-(origin|credentials)$/i.test(k)) delete h[k];
+      h['Access-Control-Allow-Origin'] = ['*'];
+      return cb({ responseHeaders: h });
+    }
+    if (!/^https:\/\/api\.(spotify|deezer)\.com\//.test(d.url)) return cb({});
     if (d.url.startsWith('https://api.deezer.com/')) {
       for (const k of Object.keys(h)) if (k.toLowerCase() === 'access-control-allow-origin') delete h[k];
       h['Access-Control-Allow-Origin'] = ['*'];
@@ -314,6 +388,9 @@ app.whenReady().then(async () => {
     h['Access-Control-Expose-Headers'] = [cur ? cur + ', Retry-After' : 'Retry-After'];
     cb({ responseHeaders: h });
   });
+  setHeaderHook(['https://api.spotify.com/*', 'https://api.deezer.com/*']);
+  let radioHook = false;
+  const allowRadioSound = () => { if (!radioHook) { radioHook = true; setHeaderHook(['http://*/*', 'https://*/*']); } };
   // MilkDrop and the visualizer listen only to Soranix's own sound: the player page (Spotify's
   // player and SoundCloud play there) or the hidden YouTube Music window, each captured on its own
   // (Electron's capture of one window's sound), never what other apps play (a browser, a game...).
@@ -334,14 +411,37 @@ app.whenReady().then(async () => {
   catch (e) {
     if (e.code !== 'EADDRINUSE' || !(await isOurServer())) {
       const { dialog } = require('electron');
-      dialog.showErrorBox('Soranix', `Soranix needs port ${PORT}, but another program is using it.\nClose that program (or run stop-server.bat) and try again.`);
+      dialog.showErrorBox('Soranix', nativeText('Soranix needs port __I18N_0__, but another program is using it. Close that program (or run stop-server.bat) and try again.').replace('__I18N_0__', String(PORT)));
       return app.quit();
     }
   }
 
   // Keep the layer anchored to full display bounds. Normal windows still use the work areas.
+  // macOS: while "Displays have separate Spaces" is on (the default), a window shows on one
+  // display only, so a layer across two displays is drawn on just one of them and the Soranix
+  // windows over the other one never show (#74). There the layer covers one display: the
+  // player's when Soranix starts or the displays change, and it stays there in between.
+  // (The setting only changes after a log out, so it's read once, when a second display shows up.)
+  let separateSpaces = null, layerDisplay = null;
+  const oneDisplay = () => {
+    if (!IS_MAC || screen.getAllDisplays().length < 2) return false;
+    if (separateSpaces === null) {
+      try { separateSpaces = execFileSync('/usr/bin/defaults', ['read', 'com.apple.spaces', 'spans-displays'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== '1'; }
+      catch { separateSpaces = true; }   // (never set: the default, separate Spaces)
+    }
+    return separateSpaces;
+  };
   const span = () => {
-    const ds = screen.getAllDisplays();
+    let ds = screen.getAllDisplays();
+    if (oneDisplay()) {
+      let d = ds.find(x => x.id === layerDisplay);
+      if (!d) {
+        const on = host && !host.isDestroyed() ? screen.getDisplayMatching(host.getBounds()) : screen.getPrimaryDisplay();
+        d = ds.find(x => x.id === on.id) || ds[0];
+        layerDisplay = d.id;
+      }
+      ds = [d];
+    }
     const L = Math.min(...ds.map(d => d.bounds.x)), T = Math.min(...ds.map(d => d.bounds.y));
     const R = Math.max(...ds.map(d => d.bounds.x + d.bounds.width)), B = Math.max(...ds.map(d => d.bounds.y + d.bounds.height));
     const prim = screen.getPrimaryDisplay().id;
@@ -444,18 +544,20 @@ app.whenReady().then(async () => {
   const send = cmd => () => { if (win && !win.isDestroyed()) win.webContents.send('thumb-cmd', cmd); };
   function setThumbar() {
     if (IS_MAC) return app.dock?.setMenu(Menu.buildFromTemplate([
-      { label: 'Play / Pause', click: send('toggle') }, { label: 'Next', click: send('next') }, { label: 'Previous', click: send('prev') },
+      { label: nativeText('Play / Pause'), click: send('toggle') }, { label: nativeText('Next'), click: send('next') }, { label: nativeText('Previous'), click: send('prev') },
     ]));
     if (!host || host.isDestroyed() || process.platform !== 'win32') return;
     const i = getIcons();
     host.setThumbarButtons([
-      { tooltip: 'Previous', icon: i.prev, click: send('prev') },
-      { tooltip: 'Play', icon: i.play, click: send('play') },
-      { tooltip: 'Pause', icon: i.pause, click: send('pause') },
-      { tooltip: 'Stop', icon: i.stop, click: send('stop') },
-      { tooltip: 'Next', icon: i.next, click: send('next') },
+      { tooltip: nativeText('Previous'), icon: i.prev, click: send('prev') },
+      { tooltip: nativeText('Play'), icon: i.play, click: send('play') },
+      { tooltip: nativeText('Pause'), icon: i.pause, click: send('pause') },
+      { tooltip: nativeText('Stop'), icon: i.stop, click: send('stop') },
+      { tooltip: nativeText('Next'), icon: i.next, click: send('next') },
     ]);
   }
+
+  refreshNativeMenus = setThumbar;
 
   win = new BrowserWindow({
     // macOS drags child windows along with their parent, and the host moves under the
@@ -502,9 +604,10 @@ app.whenReady().then(async () => {
   // instead of where it was asked to go (seen after a restart: at the second screen's top left).
   // The page still draws as if the layer started at the desktop's corner, so every Soranix window
   // landed off screen, leaving only the host's picture, which can't be clicked. Put it back.
+  // (macOS with a second display does it too: the one-display layer came up 74 pt too high.)
   let layerFixAt = 0;
   const keepLayerPlace = () => {
-    if (!IS_LINUX || !win || win.isDestroyed() || !win.isVisible() || visualizerFullscreen) return;
+    if (!(IS_LINUX || oneDisplay()) || !win || win.isDestroyed() || !win.isVisible() || visualizerFullscreen) return;
     const want = span().bounds, b = win.getBounds();
     if (b.x === want.x && b.y === want.y && b.width === want.width && b.height === want.height) return;
     if (Date.now() - layerFixAt < 1000) return;   // (never a tug of war with the window manager)
@@ -585,6 +688,31 @@ app.whenReady().then(async () => {
     sinkWant = String(name || '').slice(0, 300);
     for (const f of eqFrames()) if (EQ_WHERE.test(f.url)) f.executeJavaScript(`window.__sxEq?.setSink(${JSON.stringify(sinkWant)})`).catch(() => {});
     return true;
+  });
+  // Settings > Startup sound: a sound file you pick, copied into Soranix's settings folder (so it
+  // still plays if the original moves) and played once when Soranix starts. None comes with Soranix.
+  const START_SOUND = path.join(app.getPath('userData'), 'startup-sound');
+  const SOUND_TYPES = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac' };
+  ipcMain.handle('startup-sound', async (_e, fn) => {
+    const meta = () => { try { return JSON.parse(fs.readFileSync(START_SOUND + '.json', 'utf8')); } catch { return null; } };
+    if (fn === 'pick') {
+      const r = await dialog.showOpenDialog(win, { title: 'Pick a startup sound', properties: ['openFile'],
+        filters: [{ name: 'Sound files', extensions: Object.keys(SOUND_TYPES) }] });
+      if (r.canceled || !r.filePaths.length) return null;
+      const src = r.filePaths[0], ext = path.extname(src).slice(1).toLowerCase();
+      if (!SOUND_TYPES[ext]) throw new Error('not a sound file Soranix can play');
+      if (fs.statSync(src).size > 20 * 1048576) throw new Error('that file is over 20 MB: pick a short sound');
+      fs.copyFileSync(src, START_SOUND);
+      const m = { name: path.basename(src), mime: SOUND_TYPES[ext] };
+      fs.writeFileSync(START_SOUND + '.json', JSON.stringify(m));
+      return m;
+    }
+    if (fn === 'clear') { for (const f of [START_SOUND, START_SOUND + '.json']) fs.rmSync(f, { force: true }); return true; }
+    if (fn === 'get') {
+      const m = meta(); if (!m) return null;
+      try { return { name: m.name, mime: m.mime, data: fs.readFileSync(START_SOUND) }; } catch { return null; }
+    }
+    throw new Error('unknown startup sound call');
   });
   const eqFrames = () => [win, ytm].filter(w => w && !w.isDestroyed()).flatMap(w => w.webContents.mainFrame.framesInSubtree);
   const eqWatch = wc => wc.on('did-frame-finish-load', (_e, _isMain, pid, rid) => { try { eqInto(webFrameMain.fromId(pid, rid)); } catch {} });
@@ -837,22 +965,23 @@ app.whenReady().then(async () => {
 
   // ---- the tray icon (Settings > Close to tray): click = show / hide; right-click = a small menu
   function trayMake() {
-    if (tray) return;
+    if (tray) { refreshTrayMenu(); return; }
     const { nativeImage } = require('electron');
     const small = () => nativeImage.createFromPath(path.join(ROOT, 'icons', 'icon-64.png')).resize({ width: 36, height: 36, quality: 'best' }).toPNG();
     tray = new Tray(IS_WIN ? ICON : IS_MAC ? nativeImage.createFromBuffer(small(), { scaleFactor: 2 }) : path.join(ROOT, 'icons', 'icon-32.png'));
     tray.setToolTip('Soranix');
     const cmd = c => () => { if (win && !win.isDestroyed()) win.webContents.send('thumb-cmd', c); };
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Show Soranix', click: showPlayer },
+    refreshTrayMenu = () => tray?.setContextMenu(Menu.buildFromTemplate([
+      { label: nativeText('Show Soranix'), click: showPlayer },
       { type: 'separator' },
-      { label: 'Play / Pause', click: cmd('toggle') },
-      { label: 'Next', click: cmd('next') },
-      { label: 'Previous', click: cmd('prev') },
+      { label: nativeText('Play / Pause'), click: cmd('toggle') },
+      { label: nativeText('Next'), click: cmd('next') },
+      { label: nativeText('Previous'), click: cmd('prev') },
       { type: 'separator' },
-      { label: 'Restart Soranix', click: () => { app.relaunch({ execPath: APP_EXE, args: process.argv.slice(1).filter(a => a !== '--gpu-checked' && a !== '--tray') }); quitApp(); } },
-      { label: 'Quit Soranix (close completely)', click: () => quitApp() },
+      { label: nativeText('Restart Soranix'), click: () => { app.relaunch({ execPath: APP_EXE, args: process.argv.slice(1).filter(a => a !== '--gpu-checked' && a !== '--tray') }); quitApp(); } },
+      { label: nativeText('Quit Soranix (close completely)'), click: () => quitApp() },
     ]));
+    refreshTrayMenu();
     if (!IS_MAC) tray.on('click', () => { if (host && !host.isDestroyed() && host.isVisible() && !host.isMinimized()) hideToTray(); else showPlayer(); });
   }
   const trayDrop = () => { try { tray?.destroy(); } catch {} tray = null; };
@@ -860,9 +989,18 @@ app.whenReady().then(async () => {
   // Open when Windows starts: Windows' own list of apps to start at sign-in (Task Manager >
   // Startup apps shows it too); started that way Soranix waits in the tray if that's on
   // (Linux: a file in ~/.config/autostart, mac-linux.js)
-  const setLogin = on => (IS_LINUX ? PORTED.setLogin(on) : app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() }));
-  const loginOn = () => (IS_LINUX ? PORTED.loginOn() : !!app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin);
+  const setLogin = on => (IS_PORTABLE ? undefined : IS_LINUX ? PORTED.setLogin(on) : app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() }));
+  const loginOn = () => (IS_PORTABLE ? false : IS_LINUX ? PORTED.loginOn() : !!app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin);
   const loginArgs = () => (app.isPackaged ? ['--tray'] : [ROOT, '--tray']);
+  ipcMain.handle('set-language', (_e, requested) => {
+    APP_LANGUAGE = resolveLanguageCode(requested);
+    try { APP_TRANSLATIONS = APP_LANGUAGE === 'en' ? {} : JSON.parse(fs.readFileSync(path.join(ROOT, 'locales', APP_LANGUAGE + '.json'), 'utf8')); }
+    catch { APP_LANGUAGE = 'en'; APP_TRANSLATIONS = {}; }
+    try { fs.writeFileSync(LANGUAGE_FILE, JSON.stringify({ language: APP_LANGUAGE }, null, 2)); } catch {}
+    refreshTrayMenu(); refreshNativeMenus();
+    return APP_LANGUAGE;
+  });
+
   ipcMain.handle('tray', (_e, change) => {
     if (change && typeof change === 'object') {
       if ('tray' in change) { TRAY.tray = !!change.tray; if (TRAY.tray) trayMake(); else { trayDrop(); showPlayer(); } }
@@ -877,9 +1015,6 @@ app.whenReady().then(async () => {
   app.on('before-quit', trayDrop);
 
   ipcMain.on('app-cmd', (_e, cmd) => { if (cmd === 'minimize') minimizePlayer(); else if (cmd === 'close') closePlayer(); else if (cmd === 'quit') quitApp(); });
-  // Quit; if something still holds Soranix open a few seconds later, end it anyway, so it never
-  // stays in Task Manager (or keeps playing) after being closed.
-  function quitApp() { app.quit(); setTimeout(() => app.exit(0), 3000); }
 
   // ---------------------------------------------------------------- YouTube Music (test)
   // When YouTube Music is picked, a hidden window runs music.youtube.com and plays the music;
@@ -1401,7 +1536,7 @@ app.whenReady().then(async () => {
     spw.webContents.session.clearStorageData({ origin: 'https://open.spotify.com', storages: ['serviceworkers'] }).catch(() => {});
     spw.webContents.setAudioMuted(true);
     // a plain desktop Chrome: Spotify gives anything else its smaller mobile player
-    spw.webContents.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`);
+    spw.webContents.setUserAgent(CHROME_UA);
     spw.on('close', e => {
       if (!quitting) {
         e.preventDefault(); spw.hide();
@@ -1499,7 +1634,12 @@ app.whenReady().then(async () => {
   // done since 2023, and Aurora's Chromium does)
   const CHROME_MAJOR = process.versions.chrome.split('.')[0];
   const CH_BRANDS = (v, nb = '24') => `"Google Chrome";v="${v}", "Chromium";v="${v}", "Not_A Brand";v="${nb}"`;
-  const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
+  // ...on this computer's own system, in the words Chrome itself uses there (it says "Intel Mac OS
+  // X 10_15_7" on every Mac, Apple chips too). Always "Windows" here didn't add up on a Mac or
+  // Linux: the page's own details (client hints, navigator.platform) still said macOS or Linux,
+  // YouTube's player check failed on that, and it stopped signed-out songs after about 43 s.
+  const CHROME_OS = { darwin: 'Macintosh; Intel Mac OS X 10_15_7', win32: 'Windows NT 10.0; Win64; x64' }[process.platform] || (process.arch === 'arm64' ? 'X11; Linux aarch64' : 'X11; Linux x86_64');
+  const CHROME_UA = `Mozilla/5.0 (${CHROME_OS}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_MAJOR}.0.0.0 Safari/537.36`;
   const SC_URL = 'https://soundcloud.com/';
   const SC_WEB = 'https://soundcloud.com', SC_API = 'https://api-v2.soundcloud.com';
   // a desktop Chrome (the mobile site's page carries no list of scripts to find the client id in)
@@ -1791,7 +1931,7 @@ app.whenReady().then(async () => {
     if (!a) return null;
     if (a.kind === 'track') return scSong(a);
     const pic = a.artwork_url || a.avatar_url || a.calculated_artwork_url || a.user?.avatar_url, img = scArt(pic, 't200x200'), imgLarge = scArt(pic, 't500x500');
-    if (a.kind === 'user') return { type: 'artist', id: scPath(a.permalink_url), name: a.username || a.full_name || '', sub: [a.city, a.followers_count != null ? `${Number(a.followers_count).toLocaleString('en')} followers` : ''].filter(Boolean).join(' • '), img, imgLarge };
+    if (a.kind === 'user') return { type: 'artist', id: scPath(a.permalink_url), name: a.username || a.full_name || '', sub: [a.city, a.followers_count != null ? `${Number(a.followers_count).toLocaleString(APP_LANGUAGE || 'en')} followers` : ''].filter(Boolean).join(' • '), img, imgLarge };
     if (/playlist/.test(a.kind || '')) {
       const album = /album|ep|single|compilation/i.test(a.set_type || '');
       return { type: album ? 'album' : 'playlist', id: a.kind === 'system-playlist' && a.urn ? 'urn:' + a.urn : scPath(a.permalink_url), name: a.title || a.short_title || '',
@@ -2114,7 +2254,7 @@ app.whenReady().then(async () => {
       const j = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'downloads.json'), 'utf8'));
       if (j?.folder) return lfNorm(j.folder);
     } catch {}
-    return path.join(app.getPath('music'), 'Soranix Downloads');
+    return IS_PORTABLE ? path.join(app.getPath('userData'), 'Downloads') : path.join(app.getPath('music'), 'Soranix Downloads');
   };
   const lfWalkDir = (dir, out) => {
     let entries;
@@ -2228,10 +2368,9 @@ app.whenReady().then(async () => {
     const mime = MIME_BY_EXT[path.extname(fp).toLowerCase()] || 'application/octet-stream';
     const total = st.size, range = req.headers.range;
     if (range) {
-      const rm = /bytes=(\d*)-(\d*)/.exec(range);
-      const start = rm && rm[1] ? parseInt(rm[1], 10) : 0;
-      const end = rm && rm[2] ? Math.min(total - 1, parseInt(rm[2], 10)) : total - 1;
-      if (start >= total || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${total}` }); res.end(); return true; }
+      const r = byteRange(range, total);
+      if (!r) { res.writeHead(416, { 'Content-Range': `bytes */${total}` }); res.end(); return true; }
+      const [start, end] = r;
       res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${total}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Content-Type': mime, 'Cache-Control': 'no-store' });
       fs.createReadStream(fp, { start, end }).pipe(res);
     } else {
@@ -2247,8 +2386,8 @@ app.whenReady().then(async () => {
     if (fn === 'rescan') return { folders: LF.folders, tracks: lfScanAll(true), dlFolder: lfDlFolder() };
     if (fn === 'pick-files') {
       const r = await dialog.showOpenDialog(win, {
-        title: 'Open music files', properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Audio files', extensions: ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wav', 'webm', 'wma', 'ape', 'aiff'] }, { name: 'All files', extensions: ['*'] }],
+        title: nativeText('Open music files'), properties: ['openFile', 'multiSelections'],
+        filters: [{ name: nativeText('Audio files'), extensions: ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wav', 'webm', 'wma', 'ape', 'aiff'] }, { name: nativeText('All files'), extensions: ['*'] }],
       });
       if (r.canceled || !r.filePaths.length) return null;
       const added = [];
@@ -2257,7 +2396,7 @@ app.whenReady().then(async () => {
       return { folders: LF.folders, tracks, added: tracks.filter(t => added.includes(t.path)), dlFolder: lfDlFolder() };
     }
     if (fn === 'pick-folder') {
-      const r = await dialog.showOpenDialog(win, { title: 'Open music folder', properties: ['openDirectory', 'multiSelections'] });
+      const r = await dialog.showOpenDialog(win, { title: nativeText('Open music folder'), properties: ['openDirectory', 'multiSelections'] });
       if (r.canceled || !r.filePaths.length) return null;
       const picked = [];
       for (const p of r.filePaths) { const n = lfNorm(p); if (!LF.folders.includes(n)) LF.folders.push(n); picked.push(n); }
@@ -2486,6 +2625,7 @@ app.whenReady().then(async () => {
   const spCmdNow = async () => { const o = await reg(['query', SP_CMD, '/ve']); return o ? (o.match(/REG_(?:EXPAND_)?SZ\s+(.*)/) || [])[1]?.trim() || '' : ''; };
   const spMine = () => `"${process.execPath}"${app.isPackaged ? '' : ` "${ROOT}"`} "%1"`;
   ipcMain.handle('spotify-links', async (_e, on) => {
+    if (IS_PORTABLE) return { on: false };
     if (PORTED) return PORTED.spotifyLinks(!!on);
     const now = await spCmdNow(), mine = spMine();
     if (on) {
@@ -2506,6 +2646,12 @@ app.whenReady().then(async () => {
 
   // Navidrome / Subsonic server: its own file
   require('./navidrome-main').register(ipcMain, app);
+  // Plex Media Server: its own file
+  require('./plex-main').register(ipcMain, app);
+  // Radio Browser (radio-browser.info): its own file
+  require('./radio-main').register(ipcMain, app, { onStream: allowRadioSound });
+  // Pandora: its own file
+  require('./pandora-main').register(ipcMain, app);
   ipcMain.handle('scapi', async (_e, fn, args) => {
     if (!Object.hasOwn(SC_FN, fn)) throw new Error('unknown SoundCloud call');
     return SC_FN[fn](...(Array.isArray(args) ? args : []));
@@ -2676,15 +2822,19 @@ app.whenReady().then(async () => {
   // Twice a day Soranix asks GitHub whether a newer release exists. If so, the page asks you
   // first; only when you press Install is the new MSI downloaded, checked against the SHA-256
   // fingerprint published with the release, and installed (Soranix closes, updates, restarts).
+  // (Not in a copy a Linux distribution packaged: a file named "package-manager" next to main.js
+  // says that its package manager brings the updates, so Soranix doesn't look for any.)
+  const MANAGED = fs.existsSync(path.join(ROOT, 'package-manager'));
   const UPD = { latest: null, busy: false };
   const say = m => { if (win && !win.isDestroyed()) win.webContents.send('update', m); };
   ipcMain.handle('app-version', () => app.getVersion());
+  ipcMain.handle('update-managed', () => MANAGED);
   ipcMain.on('update-check', () => checkForUpdate(true));
   ipcMain.on('update-install', () => installUpdate());
   // a restarted player page (a switch to YouTube Music / SoundCloud) asks how far the download is
   ipcMain.handle('update-progress', () => UPD.dl || null);
   async function checkForUpdate(manual = false, launch = false) {
-    if (UPD.busy) return;
+    if (UPD.busy || MANAGED) return;
     try {
       const rel = await ghJson(`https://api.github.com/repos/${REPO}/releases/latest`);
       const version = String(rel.tag_name || '').replace(/^v/, '');
@@ -2704,6 +2854,10 @@ app.whenReady().then(async () => {
   }
   async function installUpdate() {
     const u = UPD.latest; if (!u || UPD.busy) return;
+    if (IS_PORTABLE) {
+      openLink(`https://github.com/${REPO}/releases/latest`);
+      return say({ state: 'error', message: 'Portable mode does not run the MSI installer. The release page has been opened in your browser so you can update manually (your data/ folder is preserved).' });
+    }
     UPD.busy = true;
     try {
       const dir = path.join(app.getPath(PORTED ? 'userData' : 'temp'), 'Soranix-update');
@@ -2744,7 +2898,7 @@ app.whenReady().then(async () => {
       say({ state: 'error', message: e.message });
     }
   }
-  if (app.isPackaged) {
+  if (app.isPackaged && !MANAGED) {
     // 8 s after Soranix starts: asked every launch (even after "Later"), once the page is there
     setTimeout(() => {
       if (!win || win.isDestroyed()) return;
@@ -2766,12 +2920,16 @@ app.whenReady().then(async () => {
     if (snapping || !player || dragging || visualizerFullscreen || !layerVisible()) return;
     snapping = true;
     try {
-      const img = await win.webContents.capturePage({ x: Math.round(player.x), y: Math.round(player.y), width: Math.round(player.w), height: Math.round(player.h) });
+      // (a player hanging over the desktop's edge: only the part that shows, put in its own place)
+      const [lw, lh] = win.getContentSize(), px = Math.round(player.x), py = Math.round(player.y);
+      const x = Math.max(0, px), y = Math.max(0, py), width = Math.min(lw, px + Math.round(player.w)) - x, height = Math.min(lh, py + Math.round(player.h)) - y;
+      if (width < 1 || height < 1) return;
+      const img = await win.webContents.capturePage({ x, y, width, height });
       if (img.isEmpty()) return;
-      const url = img.toDataURL();
-      if (url === lastShot) return;
-      lastShot = url;
-      await host.webContents.executeJavaScript(`document.getElementById('i').src=${JSON.stringify(url)}`);
+      const url = img.toDataURL(), css = `margin:${y - py}px 0 0 ${x - px}px;width:${width}px;height:${height}px`;
+      if (url + css === lastShot) return;
+      lastShot = url + css;
+      await host.webContents.executeJavaScript(`{const i=document.getElementById('i');i.style.cssText=${JSON.stringify(css)};i.src=${JSON.stringify(url)}}`);
       try { host.setOpacity(1); } catch {}
     } catch {} finally { snapping = false; }
   };
@@ -2793,6 +2951,7 @@ app.whenReady().then(async () => {
 
   const fit = () => {
     if (!win || win.isDestroyed()) return;
+    layerDisplay = null;   // (displays changed: the layer's display is picked again)
     const sp = span();
     win.setBounds(sp.bounds);
     if (shapeKey) setShape(shapeRects, true);

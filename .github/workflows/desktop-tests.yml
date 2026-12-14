@@ -1,0 +1,90 @@
+name: Desktop tests
+
+# Soranix's desktop code: every script parses, the translations are complete, and the unit tests
+# (test/) pass, with their coverage: the total, and the patch (the changed lines; under 80% fails
+# the coverage check). The coverage goes in the run's summary, as a note on its checks, and in the
+# name of the coverage check itself (a pull request from a fork can't comment or write a check's
+# text). The page (app.js...) and the Electron side (main.js) only run in the app: their changed
+# lines are listed as not measured.
+on:
+  push:
+    paths:
+      - '*.js'
+      - '*.cjs'
+      - '*.html'
+      - 'locales/**'
+      - 'test/**'
+      - 'scripts/**'
+      - 'package.json'
+      - '.github/workflows/desktop-tests.yml'
+  pull_request:
+    paths:
+      - '*.js'
+      - '*.cjs'
+      - '*.html'
+      - 'locales/**'
+      - 'test/**'
+      - 'scripts/**'
+      - 'package.json'
+      - '.github/workflows/desktop-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      js: ${{ steps.coverage.outputs.js }}
+      patch: ${{ steps.coverage.outputs.patch }}
+      patch_lines: ${{ steps.coverage.outputs.patch_lines }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # (the history, to compare a change with what it changed)
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Every script parses
+        run: for f in *.js; do node --check "$f" || exit 1; done
+
+      - name: The translations are complete
+        run: npm run -s i18n:check
+
+      - name: Unit tests (with coverage)
+        run: |
+          node --test --experimental-test-coverage --test-coverage-include="*.js" --test-coverage-exclude="test/**" \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=lcov.info "test/*.test.js"
+
+      # The total, and the patch: the lines this change added or changed (since the pull
+      # request's base, or the push's previous commit)
+      - name: Coverage (total and patch; the run's summary and a note on the checks)
+        id: coverage
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git merge-base HEAD origin/main 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -1)
+          fi
+          node scripts/coverage-report.js --lcov lcov.info --base "$BASE" --paths .
+
+  # The coverage as a check of its own, its numbers in its name (what shows in a pull request's
+  # checks list); it fails when less than 80% of the measured changed lines are run by a test
+  coverage:
+    needs: test
+    if: ${{ needs.test.outputs.js != '' }}
+    name: "Desktop coverage: JavaScript ${{ needs.test.outputs.js }}% · patch ${{ needs.test.outputs.patch }}%"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Patch at least 80% run by a test
+        env:
+          PATCH: ${{ needs.test.outputs.patch }}
+          LINES: ${{ needs.test.outputs.patch_lines }}
+        run: |
+          echo "Patch: $PATCH% ($LINES changed lines run by a test); the lines not run, and the files not measured, are listed in the Desktop tests run's summary."
+          if [ "$PATCH" != "-" ] && awk "BEGIN { exit !($PATCH < 80) }"; then
+            echo "::error title=Patch coverage::$PATCH% of the changed lines run by a test, under 80%"
+            exit 1
+          fi
