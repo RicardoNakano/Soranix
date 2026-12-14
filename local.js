@@ -215,13 +215,44 @@ async function lfLyrics(t) {
 }
 
 /* ------------------------------------------------------------------ Library UI (My music) */
+/* How local song lists are ordered (All songs, Folders, an artist's songs, search results).
+   Title is the default, as before; File name orders by the full path with natural numbers,
+   so "02 - ..." comes before "10 - ..." and an album folder plays in its own order.
+   An album's own page always keeps track-number order. The choice is remembered. */
+const LF_SORTS = [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['file', 'File name']];
+const lfSortKey = () => LF_SORTS.some(([k]) => k === LS.get('lfSort')) ? LS.get('lfSort') : 'title';
+const LF_ORDER = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });   // (one for all: much faster with big libraries)
+const lfCmp = (a, b) => LF_ORDER.compare(String(a || ''), String(b || ''));
+function lfSortRows(rows) {
+  const by = {
+    title: (a, b) => lfCmp(a.title, b.title) || lfCmp(a.artist, b.artist) || lfCmp(a.path, b.path),
+    artist: (a, b) => lfCmp(a.artist, b.artist) || lfCmp(a.album, b.album) || (a.track || 9999) - (b.track || 9999) || lfCmp(a.title, b.title),
+    album: (a, b) => lfCmp(a.album, b.album) || (a.track || 9999) - (b.track || 9999) || lfCmp(a.title, b.title),
+    file: (a, b) => lfCmp(a.path, b.path),
+  };
+  return rows.slice().sort(by[lfSortKey()]);
+}
+function lfSortMenu(e) {
+  openMenu(e, LF_SORTS.map(([k, label]) => ({
+    label: 'Sort by ' + label.toLowerCase(), check: lfSortKey() === k,
+    fn: () => {
+      LS.set('lfSort', k); lfTreeHead();
+      const v = L.view;
+      if (v?.kind === 'track' && v.node?.startsWith('lf:') && !v.node.startsWith('lf:album:')) {
+        v.rows = lfSortRows(v.rows); L.sel.clear(); L.anchor = -1; renderView();   // (the selected rows hold other songs now)
+      }
+    },
+  })));
+}
 function lfTreeHead() {
   $('#treehead').innerHTML =
     `<div class="th-top"><span class="th-title">Local player</span>` +
     `<button class="btn sm th-tog${isShown('eq') ? ' on' : ''}" id="tog-eq" title="Up Next (the play queue)"><i></i>UP</button>` +
     `<button class="btn sm th-plus" id="th-refresh" title="Rescan music folders">\u27F3</button></div>` +
     `<div class="chips"><button class="btn sm chip" id="th-open-folder" title="Open a music folder and show its songs here">Open folder</button>` +
-    `<button class="btn sm chip" id="th-open-files" title="Open audio files">Open file(s)</button></div>`;
+    `<button class="btn sm chip" id="th-open-files" title="Open audio files">Open file(s)</button>` +
+    `<button class="btn sm chip" id="th-sort" style="grid-column:1/-1" title="How local song lists are ordered">Sort: ${LF_SORTS.find(([k]) => k === lfSortKey())[1]} \u25BE</button></div>`;
+  $('#th-sort').onclick = lfSortMenu;
   $('#tog-eq').onclick = () => showWin('eq', !isShown('eq'));
   $('#th-refresh').onclick = () => { showMsg('RESCANNING LOCAL MUSIC...', 1500); lfRefresh(true); };
   $('#th-open-folder').onclick = () => lfAddFolder();
@@ -280,6 +311,25 @@ function lfArtistRows() {
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => ({ ...g, sub: `${g.tracks.length} songs` }));
 }
 
+// one album's songs, in track order
+function lfAlbumView(c) {
+  return {
+    node: 'lf:album:' + c.id, kind: 'track', title: c.name, sub: c.sub,
+    rows: c.tracks.slice().sort((a, b) => (a.track || 9999) - (b.track || 9999) || a.title.localeCompare(b.title)),
+  };
+}
+// right-click a local song > Go to album: the album it is on, from My music's Albums
+function lfFindAlbum(t) {
+  const key = (t?.album || 'Unknown Album').toLowerCase();
+  return lfAlbumCards().find(c => c.id === key) || null;
+}
+function lfGoAlbum(t) {
+  const c = lfFindAlbum(t); if (!c) return;
+  showWin('lib', true);
+  LF_STATE.node = 'lf:albums';
+  setView(lfAlbumView(c));
+}
+
 function lfOpenNode(id, push = true) {
   if (id === 'lf:add-folder') return lfAddFolder();
   if (id === 'lf:open-files') return lfOpenFiles();
@@ -291,7 +341,7 @@ function lfOpenNode(id, push = true) {
     return setView({
       node: id, kind: 'track', title: 'All songs',
       sub: `${LF_STATE.tracks.length} local songs`,
-      rows: LF_STATE.tracks,
+      rows: lfSortRows(LF_STATE.tracks),
       empty: 'No local music yet. Click "+ Add folder..." or "+ Open file(s)...", or drop audio files onto Soranix.',
     }, push);
   }
@@ -300,10 +350,7 @@ function lfOpenNode(id, push = true) {
     return setView({
       node: id, kind: 'cards', title: 'Albums', sub: `${cards.length} albums`,
       rows: cards, empty: 'No local albums yet.',
-      onCard: c => setView({
-        node: 'lf:album:' + c.id, kind: 'track', title: c.name, sub: c.sub,
-        rows: c.tracks.slice().sort((a, b) => (a.track || 9999) - (b.track || 9999) || a.title.localeCompare(b.title)),
-      }),
+      onCard: c => setView(lfAlbumView(c)),
     }, push);
   }
   if (id === 'lf:artists') {
@@ -311,7 +358,7 @@ function lfOpenNode(id, push = true) {
     return setView({
       node: id, kind: 'cards', title: 'Artists', sub: `${cards.length} artists`,
       rows: cards, empty: 'No local artists yet.',
-      onCard: c => setView({ node: 'lf:artist:' + c.id, kind: 'track', title: c.name, sub: c.sub, rows: c.tracks }),
+      onCard: c => setView({ node: 'lf:artist:' + c.id, kind: 'track', title: c.name, sub: c.sub, rows: lfSortRows(c.tracks) }),
     }, push);
   }
   if (id === 'lf:folders') {
@@ -328,7 +375,7 @@ function lfOpenNode(id, push = true) {
   if (id.startsWith('lf:dir:')) {
     const dir = LF_STATE.folders[+id.slice(7)];
     if (!dir) return lfOpenNode('lf:all', push);
-    const rows = LF_STATE.tracks.filter(t => lfInDir(t, dir));
+    const rows = lfSortRows(LF_STATE.tracks.filter(t => lfInDir(t, dir)));
     return setView({
       node: id, kind: 'track', title: dir.split(/[\\/]/).filter(Boolean).pop() || dir,
       sub: `${rows.length} songs · ${dir}`, rows, empty: 'No audio files found in this folder.',
@@ -339,9 +386,9 @@ function lfOpenNode(id, push = true) {
 function lfSearch(q) {
   const term = String(q || '').trim().toLowerCase();
   if (!term) return lfOpenNode(LF_STATE.node || 'lf:all', false);
-  const rows = LF_STATE.tracks.filter(t =>
+  const rows = lfSortRows(LF_STATE.tracks.filter(t =>
     t.title.toLowerCase().includes(term) || t.artist.toLowerCase().includes(term) ||
-    t.album.toLowerCase().includes(term) || t.path.toLowerCase().includes(term));
+    t.album.toLowerCase().includes(term) || t.path.toLowerCase().includes(term)));
   setView({ node: 'lf:search', kind: 'track', title: `Local search: ${q}`, sub: `${rows.length} matching songs`, rows, empty: `No local songs match "${q}".` }, true);
 }
 

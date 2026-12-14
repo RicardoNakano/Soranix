@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('desktop', {
   getDisplays: () => ipcRenderer.invoke('get-displays'),
   onDisplays: cb => ipcRenderer.on('displays', (_e, d) => cb(d)),
   platform: process.platform,
+  setLanguage: language => ipcRenderer.invoke('set-language', String(language || 'en')),
   onLayerShown: cb => ipcRenderer.on('layer-shown', (_e, v) => cb(v)),
   canSpanDisplays: process.platform !== 'darwin',
   onFullscreenExit: cb => ipcRenderer.on('fullscreen-exit', () => cb()),
@@ -35,6 +36,8 @@ contextBridge.exposeInMainWorld('desktop', {
   songPopup: s => ipcRenderer.send('song-popup', s),
   // Settings > Sound output: a device's name, '' = the system's
   audioOut: name => ipcRenderer.invoke('audio-out', String(name || '')),
+  // Settings > Startup sound: 'pick' | 'clear' | 'get'
+  startupSound: fn => ipcRenderer.invoke('startup-sound', String(fn || '')),
   // YouTube Music (test): controls the hidden YouTube Music window
   ytm: (fn, args) => ipcRenderer.invoke('ytm', fn, args || []),
   onYtm: cb => ipcRenderer.on('ytm-event', (_e, m) => cb(m)),
@@ -42,6 +45,12 @@ contextBridge.exposeInMainWorld('desktop', {
   scapi: (fn, args) => ipcRenderer.invoke('scapi', fn, args || []),
   // Navidrome / Subsonic server (navidrome-main.js)
   ndapi: (fn, args) => ipcRenderer.invoke('ndapi', fn, args || []),
+  // Plex Media Server (plex-main.js)
+  pxapi: (fn, args) => ipcRenderer.invoke('pxapi', fn, args || []),
+  // Radio Browser (radio-main.js)
+  rbapi: (fn, args) => ipcRenderer.invoke('rbapi', fn, args || []),
+  // Pandora (pandora-main.js)
+  pdapi: (fn, args) => ipcRenderer.invoke('pdapi', fn, args || []),
   // Discord: the "Listening to ..." activity (app id of the service, and what to show; none = off)
   discord: (appId, activity) => ipcRenderer.invoke('discord', appId || '', activity || null),
   // Last.fm scrobbling: sign-in (start / finish), now playing and scrobbles, signed in main
@@ -100,6 +109,7 @@ contextBridge.exposeInMainWorld('desktop', {
   onUpdate: cb => ipcRenderer.on('update', (_e, m) => cb(m)),
   checkUpdate: () => ipcRenderer.send('update-check'),
   installUpdate: () => ipcRenderer.send('update-install'),
+  updateManaged: () => ipcRenderer.invoke('update-managed'),
   updateProgress: () => ipcRenderer.invoke('update-progress'),
 });
 

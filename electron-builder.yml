@@ -25,6 +25,7 @@ files:
   - style.css
   - smooth.css
   - manifest.json
+  - locales/**
   - package.json
   - icons/*.png
   - vendor/**

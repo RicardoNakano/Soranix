@@ -1,26 +1,32 @@
-## What's new
+## What's new in 1.0.347
 
-**Navidrome**
-- A 5th music service, in violet: play the music on your own Navidrome (or any Subsonic) server. Search, Discover, albums, artists, starred songs, your playlists, scrobbling, lyrics and downloads of the original files (thanks to **seegerd89**).
+**Join the Soranix Discord:** https://discord.gg/NGJ5wzVEd5
 
-**Skins**
-- Soranix now comes with skins built in, and new installs start with the **Classic** skin. Also included: Classic Amber, Cherry and Emerald, Bento Classified and Nucleo NLog (main menu > Skins).
-- With a skin on, the logo keeps its service colour (green Spotify, red YouTube Music, orange SoundCloud, cyan Local), the O A I D V letters light up while they're on, and the Now Playing buttons wear the skin's colours (thanks to **seegerd89**).
+**Pandora (USA only, new: please test)**
+- A new music service: sign in with your Pandora account and play your stations. Make a station from a song or artist, delete one, give thumbs up or down, or tell it you're tired of a song. It hasn't been tested much with real accounts yet, so tell us how it goes (thanks to **jasonkemm**).
 
-**New settings**
-- **Resume where you left off:** after a restart, press Play to pick the last song up where it stopped.
-- **Sound output:** pick which speakers or headphones Soranix plays on.
-- **Song popup:** a small note with the cover when a new song starts.
-- **Song on the taskbar button:** the song's name and progress on Soranix's taskbar button.
-- **Music service > Show in the logo's switch:** pick which services the logo's switch shows.
+**Radio**
+- Another new service: thousands of live internet radio stations from Radio Browser. Search by name, country or genre, and keep your favorite stations (thanks to **zubir2k**).
 
-**Player**
-- The **O** button opens an Options menu: settings, skins, time elapsed / remaining (Ctrl+T), always on top, double size (Ctrl+D), repeat and shuffle.
-- **Crown button** (Spotify only, next to Discord in the library): switch between Spotify Premium and Spotify Free in one click, without signing in again.
-- The logo's switch now runs Navidrome, Spotify, YT Music, SoundCloud, Local.
-- **Choose your music** shows its services two per row, so every name fits.
+**Soranix in your language**
+- Soranix can now be translated, and **Swedish** is the first language. Change it in **Settings > Language** (thanks to **yeager**).
+
+**Portable mode (Windows)**
+- Copy the Soranix folder to a USB drive, for example, and put an empty file called `portable.txt` next to `Soranix.exe`. Your settings, sign-ins and downloads then stay in a `data` folder beside it (thanks to **zubir2k**).
+
+**New**
+- **Go to album** (right-click a song) now also works with YouTube Music, your local files, Navidrome and Plex (thanks to **ChrisNourse**).
+- **Local player:** sort your library (thanks to **guiserrao85**).
+- Windows snap to each other while you resize them too (thanks to **guiserrao85**).
+- The **Up Next** window can be resized (thanks to **ChrisNourse**).
+
+**Better**
+- **Less memory** with Spotify and the Local player: about 30 MB less when Soranix starts.
+- **Skins:** the player's analyser uses the skin's own colors, and the title always shows (thanks to **brandonpierce**).
+- **Mac:** sizes are right on Retina screens (thanks to **ktxed**), and two displays work better (thanks to **brandonpierce**).
 
 **Fixes**
-- Minimize: the player no longer gets stuck after minimizing, and comes back whole.
-- Linux: the player comes back whole after Soranix's own minimize, and stays in place when KDE moves it (thanks to **seegerd89**).
-- Mac: lowering the music while someone talks is confirmed working (thanks to **brandonpierce**).
+- **YouTube Music:** your list plays on when YouTube's autoplay tries to take over (thanks to **ChrisNourse**).
+- **YouTube Music:** playlists show only their own songs, not the suggestions under them.
+- **Local player:** more FLAC files show their title, artist and length. Press ⟳ in My music once to read them again (thanks to **brandonpierce**).
+- **Mac and Linux:** the hidden player windows tell websites your computer's real system (thanks to **jasonkemm**).

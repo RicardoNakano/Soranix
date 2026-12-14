@@ -24,7 +24,7 @@ if ($LASTEXITCODE) { throw "heat failed" }
 # 2) compile
 & (Join-Path $wix 'candle.exe') -nologo -arch x64 -ext WixUIExtension -ext WixUtilExtension `
   "-dSourceDir=$src" "-dVersion=$version" "-dIconFile=$(Join-Path $root 'icons\soranix.ico')" "-dLicenseFile=$(Join-Path $root 'installer\License.rtf')" `
-  -out "$obj\" (Join-Path $root 'installer\Soranix.wxs') (Join-Path $obj 'files.wxs')
+  -out "$obj\\" (Join-Path $root 'installer\Soranix.wxs') (Join-Path $obj 'files.wxs')
 if ($LASTEXITCODE) { throw "candle failed" }
 
 # 3) link into the .msi (ICE validation skipped: it doesn't understand per-user file components)

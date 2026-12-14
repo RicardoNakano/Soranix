@@ -294,15 +294,40 @@ function skinPixel(bm, x, y) {
   const [r, gg, b] = g.getImageData(0, 0, 1, 1).data;
   return `rgb(${r},${gg},${b})`;
 }
-// the colour of the skin's own LCD letters (text.bmp): its most common non-background colour
-function skinTextColor(bm) {
-  if (!bm) return '';
-  const c = document.createElement('canvas'); c.width = Math.min(bm.width, 155); c.height = 6;
-  const g = c.getContext('2d'); g.drawImage(bm, 0, 0);
-  const d = g.getImageData(0, 0, c.width, c.height).data, bg = d.slice(0, 3).join(), n = {};
-  for (let i = 0; i < d.length; i += 4) { const k = `${d[i]},${d[i + 1]},${d[i + 2]}`; if (k !== bg) n[k] = (n[k] || 0) + 1; }
-  const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
-  return top ? `rgb(${top[0]})` : '';
+// the colours in a part of a skin picture, most common first (["r,g,b", count])
+function skinColors(bm, x, y, w, h) {
+  if (!bm || x >= bm.width || y >= bm.height) return [];
+  w = Math.min(w, bm.width - x); h = Math.min(h, bm.height - y);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(bm, x, y, w, h, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, n = {};
+  for (let i = 0; i < d.length; i += 4) { const k = `${d[i]},${d[i + 1]},${d[i + 2]}`; n[k] = (n[k] || 0) + 1; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1]);
+}
+// the colour of the skin's own LCD letters (text.bmp): in its top row of letters the background is
+// the most common colour, the letters the most common of the rest that stands apart from it (not a
+// second background shade). Soranix draws the title on main.bmp's display, so it has to read there
+// too: if it doesn't, another of text.bmp's colours, or green, white or black, that does.
+function skinTextColor(bm, main) {
+  const n = skinColors(bm, 0, 0, 155, 6);
+  const rgb = ([k]) => `rgb(${k})`, rest = n.slice(1).map(rgb);
+  // (no text.bmp, or one without letters: Soranix's green, checked the same way)
+  let col = n.length ? rest.find(c => skinContrast(c, rgb(n[0])) >= 2) || rest[0] || '#00e000' : '#00e000';
+  const under = skinColors(main, 111, 27, 154, 6)[0];
+  if (under && !(skinContrast(col, rgb(under)) >= 2))
+    col = [...rest, '#00e000', '#ffffff', '#000000'].find(c => skinContrast(c, rgb(under)) >= 3) || col;
+  return col;
+}
+
+// how well two colours (#rrggbb or rgb()) stand apart: 1 = the same, 21 = black on white
+function skinContrast(a, b) {
+  const lum = c => {
+    const v = /^#[0-9a-f]{6}/i.test(c) ? [1, 3, 5].map(k => parseInt(c.slice(k, k + 2), 16)) : (String(c).match(/\d+/g) || []).slice(0, 3).map(Number);
+    const [R, G, B] = v.map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+    return v.length === 3 ? .2126 * R + .7152 * G + .0722 * B : NaN;
+  };
+  const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 }
 
 /* ---- wearing a skin */
@@ -322,7 +347,7 @@ async function skinApply(name) {
   const pl = skinIni(skinText(files['pledit.txt']));
   const gx = img.genex;
   const col = {
-    text: skinTextColor(img.text) || '#00e000',
+    text: skinTextColor(img.text, img.main) || '#00e000',
     plNormal: pl.normal || '#00ff00', plCurrent: pl.current || '#ffffff', plBg: pl.normalbg || '#000000', plSel: pl.selectedbg || '#0000c6',
     // genex.bmp: the colours of Winamp's general windows (media library) at fixed pixels
     itemBg: skinPixel(gx, 48, 0), itemFg: skinPixel(gx, 50, 0), winBg: skinPixel(gx, 52, 0), btnText: skinPixel(gx, 54, 0),
@@ -331,6 +356,10 @@ async function skinApply(name) {
   };
   // without genex.bmp: the playlist's colours stand in
   if (!gx) Object.assign(col, { itemBg: col.plBg, itemFg: col.plNormal, winBg: col.plBg, btnText: col.plNormal, winText: col.plNormal, divider: col.plNormal, selBg: col.plSel, headBg: col.plBg, headText: col.plNormal, scrollFg: col.plNormal, scrollBg: col.plBg });
+  // a skin's button text is meant for its own button picture; Soranix draws buttons in the list
+  // header's colour, so text that can't be read on it becomes the header's own text colour (or white / black)
+  if (col.headBg && !(skinContrast(col.btnText, col.headBg) >= 3))
+    col.btnText = [col.headText, '#ffffff', '#000000'].find(t => t && skinContrast(t, col.headBg) >= 4.5) || col.headText;
   const eq = img.eqmain;
   col.eqLine = skinPixel(eq, 115, 294 + 9) || '#f0d020';
   const g = img.gen, p = img.pledit;

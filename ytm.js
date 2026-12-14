@@ -14,7 +14,13 @@ const WEB = {
   sc: { name: 'SoundCloud', up: 'SOUNDCLOUD', pre: 'sc:', row: 'sc', cls: 'svc-sc', color: '#FF9F27', snap: true, logo: 'scLogo5', logoColor: '#FF9F27', queue: 'myQueueSC', liked: 'Likes', edit: true, likeOn: 'Like on SoundCloud', likeOff: 'Remove from Likes' },
   lf: { name: 'Local player', up: 'LOCAL PLAYER', pre: 'file:', row: 'lf', cls: 'svc-lf', color: '#4cc9f0', snap: true, logo: 'lfLogo1', logoColor: '#4cc9f0', queue: 'myQueueLF', liked: 'All songs' },
   // Navidrome (your own music server, Subsonic API: navidrome.js), violet
-  nd: { name: 'Navidrome', up: 'NAVIDROME', pre: 'nd:', row: 'nd', cls: 'svc-nd', color: '#B07CFF', snap: true, logo: 'ndLogo1', logoColor: '#B07CFF', queue: 'myQueueND', liked: 'Starred songs', edit: true, likeOn: 'Star on Navidrome', likeOff: 'Unstar' },
+  nd: { name: 'Navidrome', up: 'NAVIDROME', pre: 'nd:', row: 'nd', cls: 'svc-nd', color: '#B07CFF', snap: true, logo: 'ndLogo2', logoColor: '#B07CFF', queue: 'myQueueND', liked: 'Starred songs', edit: true, likeOn: 'Star on Navidrome', likeOff: 'Unstar' },
+  // Plex Media Server (plex.js), gold
+  px: { name: 'Plex', up: 'PLEX', pre: 'px:', row: 'px', cls: 'svc-px', color: '#E5A00D', snap: true, logo: 'pxLogo4', logoColor: '#E5A00D', logoColor2: '#1A1A1A', queue: 'myQueuePX', liked: 'Top rated songs', edit: true, likeOn: 'Rate 5 stars on Plex', likeOff: 'Clear Plex rating' },
+  // Radio Browser (radio.js), mint-teal
+  rb: { name: 'Radio', up: 'RADIO', pre: 'rb:', row: 'rb', cls: 'svc-rb', color: '#2EE6A8', snap: true, logo: 'rbLogo1', logoColor: '#2EE6A8', queue: 'myQueueRB', liked: 'Favorite stations', edit: false, likeOn: 'Save to Favorite stations', likeOff: 'Remove from Favorite stations' },
+  // Pandora (stations, USA only: pandora.js), blue
+  pd: { name: 'Pandora', up: 'PANDORA', pre: 'pd:', row: 'pd', cls: 'svc-pd', color: '#4F7BFF', snap: true, logo: 'pdLogo1', logoColor: '#4F7BFF', queue: 'myQueuePD', liked: 'Shuffle (all stations)' },
 };
 // a service with an exact text colour: its hue, and how light / strong it is (the text green #3f3 becomes exactly it)
 const hexHsl = hex => {
@@ -29,6 +35,9 @@ WEB.ytm.volFrom = 360; WEB.ytm.volTo = 320;
 WEB.sc.volFrom = WEB.sc.hue; WEB.sc.volTo = 55;
 WEB.lf.volFrom = 195; WEB.lf.volTo = 165;
 WEB.nd.volFrom = WEB.nd.hue; WEB.nd.volTo = 300;   // (Navidrome: violet to magenta)
+WEB.rb.volFrom = WEB.rb.hue; WEB.rb.volTo = 195;   // (Radio: mint to cyan)
+WEB.px.volFrom = WEB.px.hue; WEB.px.volTo = 22;    // (Plex: gold to amber)
+WEB.pd.volFrom = WEB.pd.hue; WEB.pd.volTo = 190;   // (Pandora: blue to cyan)
 const W = () => WEB[YT.svc];
 function ytVolHue(v) {
   if (!YT.on || !W()) return null;
@@ -48,10 +57,11 @@ function scAudio() {
   // asked as a cross-site read (SoundCloud's servers allow it), so the equalizer can work on the
   // sound: without it the browser hands Web Audio only silence for another site's media
   a.crossOrigin = 'anonymous';
-  a.addEventListener('ended', () => { SCP.ended = true; });
+  a.addEventListener('ended', () => { if (!rbAgain()) SCP.ended = true; });
   a.addEventListener('playing', () => { SCP.ended = false; });
   // a stream that fails counts as finished, so the next song plays
   a.addEventListener('error', () => {
+    if (rbAgain()) return;
     // a server that refuses the cross-site read: played again the plain way (it plays, without the equalizer)
     if (a.crossOrigin && !SCP.hls && a.src) { const at = a.currentTime, src = a.src; a.crossOrigin = null; a.src = src; a.currentTime = at; a.play().catch(() => {}); return; }
     SCP.err = a.error?.message || 'stream failed'; SCP.ended = true;
@@ -131,7 +141,7 @@ const SC_LOCAL = {
 const SC_WINDOW = new Set(['signin', 'verify', 'logout', 'show', 'hide', 'stop', 'warm']);
 const scRoute = (fn, args) => (fn in SC_LOCAL ? Promise.resolve().then(() => SC_LOCAL[fn](...args))
   : SC_WINDOW.has(fn) ? window.desktop.sc(fn, args) : window.desktop.scapi(fn, args));
-const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : svc === 'nd' ? ndRoute(fn, args) : window.desktop.ytm(fn, args))
+const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : svc === 'nd' ? ndRoute(fn, args) : svc === 'px' ? pxRoute(fn, args) : svc === 'rb' ? rbRoute(fn, args) : svc === 'pd' ? pdRoute(fn, args) : window.desktop.ytm(fn, args))
   .catch(e => {
     const msg = String(e?.message || e).replace(/^Error invoking remote method '\w+': (Error: )?/, '');
     // SoundCloud wants its human check (or is blocking): Verify SoundCloud shows up in the library
@@ -139,10 +149,10 @@ const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : svc ==
     throw new Error(msg);
   });
 const ytCall = (fn, ...args) => webCall(YT.svc, fn, ...args);
-// the service a row belongs to ('sp' Spotify, 'yt' YouTube Music, 'sc' SoundCloud, 'lf' Local player, 'nd' Navidrome), and the one playing
-const svcOfRow = t => { const u = t?.uri || ''; return /^ytm:/.test(u) ? 'yt' : /^sc:/.test(u) ? 'sc' : /^file:/.test(u) ? 'lf' : /^nd:/.test(u) ? 'nd' : 'sp'; };
+// the service a row belongs to ('sp' Spotify, 'yt' YouTube Music, 'sc' SoundCloud, 'lf' Local player, 'nd' Navidrome, 'px' Plex, 'rb' Radio, 'pd' Pandora), and the one playing
+const svcOfRow = t => { const u = t?.uri || ''; return /^ytm:/.test(u) ? 'yt' : /^sc:/.test(u) ? 'sc' : /^file:/.test(u) ? 'lf' : /^nd:/.test(u) ? 'nd' : /^px:/.test(u) ? 'px' : /^rb:/.test(u) ? 'rb' : /^pd:/.test(u) ? 'pd' : 'sp'; };
 const curRow = () => (YT.on ? W().row : 'sp');
-const ROW_SVC = { sp: 'spotify', yt: 'ytm', sc: 'sc', lf: 'lf', nd: 'nd' }, SVC_NAME = { spotify: 'Spotify', ytm: 'YouTube Music', sc: 'SoundCloud', lf: 'Local player', nd: 'Navidrome' };
+const ROW_SVC = { sp: 'spotify', yt: 'ytm', sc: 'sc', lf: 'lf', nd: 'nd', px: 'px', rb: 'rb', pd: 'pd' }, SVC_NAME = { spotify: 'Spotify', ytm: 'YouTube Music', sc: 'SoundCloud', lf: 'Local player', nd: 'Navidrome', px: 'Plex', rb: 'Radio', pd: 'Pandora' };
 
 /* ---------- choosing the service ---------- */
 // how long a switch took, from the click until the new service can play (in the log)
@@ -151,50 +161,96 @@ function switchDone(name) {
   LS.del('switchAt');
   console.log(`[switch] ${name} ready ${Date.now() - at} ms after the click`);
 }
-function chooseService() {
-  const saved = LS.get('service', '');
-  if (!window.desktop?.ytm) return Promise.resolve('spotify');       // browser copy: Spotify only
-  // just switched with the logo or Settings: no need to ask again
-  const now = LS.get('serviceNow', '');
-  if (now) { LS.del('serviceNow'); return Promise.resolve(now); }
-  if (saved && !LS.get('serviceAsk', true)) return Promise.resolve(saved);
+// a startup question in a window of its own: the other windows wait for the answer.
+// Answers with the pop-up and a function that closes it
+function svcDialog(title, body) {
   // no "Connect your Spotify account" behind the question: it shows only once Spotify is picked
   // (and only if Spotify isn't connected yet)
   $('#login').style.display = 'none';
   reveal();   // the question needs the windows visible
+  const back = document.createElement('div');
+  back.className = 'dlg-back';
+  const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
+  Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
+  back.innerHTML =
+    `<div class="win dlg svc-dlg active" role="dialog" aria-label="${title}">` +
+    `<div class="title"><span class="ridge"></span><span class="tname">${title.toUpperCase()}</span><span class="ridge"></span></div>` +
+    `<div class="dlg-body">${body}</div></div>`;
+  $('#desktop').appendChild(back);
+  // a normal window like the other pop-ups (the rest of the screen stays usable), but Soranix's
+  // own windows wait for the answer: nothing can play before a service is picked
+  const others = [...$('#desktop').children].filter(el => !el.classList.contains('dlg-back') && !el.inert);   // (not other pop-ups, such as What's new)
+  others.forEach(el => el.inert = true);
+  floatDlg(back);
+  // the player's logo on each button, in the service's colour (Spotify's is the logo's own green)
+  for (const k of Object.keys(SVC_CLS)) if (WEB[k]) redLogoUrl(url => { const i = back.querySelector(`[data-s="${k}"] .svc-logo`); if (i) i.style.backgroundImage = `url(${url})`; }, k);
+  return { back, close: () => { others.forEach(el => el.inert = false); back.remove(); } };
+}
+const SVC_CLS = { spotify: 'svc-sp', ytm: 'svc-yt', sc: 'svc-sc', nd: 'svc-nd', px: 'svc-px', rb: 'svc-rb', pd: 'svc-pd', lf: 'svc-lf' };   // in the questions' order
+const svcName = k => SVC_SWITCH.find(x => x[0] === k)[2];
+const svcSave = list => { LS.set('svcShow', list); LS.set('svcKnown', SVC_SWITCH.map(x => x[0])); };
+/* "Which services do you use?": once after installing or updating Soranix, and again only when an
+   update brings a service that wasn't there before. Only the ones ticked show in "Choose your
+   music" and in the logo's switch (Settings > Music service changes it later). */
+const svcAllKeys = () => SVC_SWITCH.map(x => x[0]).sort().join();
+function pickServices() {
   return new Promise(resolve => {
-    const back = document.createElement('div');
-    back.className = 'dlg-back';
-    const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
-    Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
-    back.innerHTML =
-      `<div class="win dlg svc-dlg active" role="dialog" aria-label="Choose your music">` +
-      `<div class="title"><span class="ridge"></span><span class="tname">CHOOSE YOUR MUSIC</span><span class="ridge"></span></div>` +
-      `<div class="dlg-body"><div class="dlg-msg">What should Soranix play?</div>` +
-      `<div class="svc-pick"><button class="btn svc-btn svc-sp" data-s="spotify"><i class="svc-logo"></i>Spotify</button>` +
-      `<button class="btn svc-btn svc-yt" data-s="ytm"><i class="svc-logo"></i>YouTube Music</button>` +
-      `<button class="btn svc-btn svc-sc" data-s="sc"><i class="svc-logo"></i>SoundCloud</button>` +
-      `<button class="btn svc-btn svc-nd" data-s="nd"><i class="svc-logo"></i>Navidrome</button></div>` +
-      `<label class="svc-remember"><input type="checkbox" data-r${saved && !LS.get('serviceAsk', true) ? ' checked' : ''}> Remember my choice (change it later in Settings)</label>` +
-      `<div class="svc-foot-row"><div class="dlg-note">YouTube Music and SoundCloud are tests: they may have rough edges.</div>` +
-      `<button class="btn sm svc-local-btn" data-s="lf" title="Play local music files from your PC (no sign-in, no internet)">Local player</button></div></div></div>`;
-    $('#desktop').appendChild(back);
-    // a normal window like the other pop-ups (the rest of the screen stays usable), but Soranix's
-    // own windows wait for the answer: nothing can play before a service is picked
-    const others = [...$('#desktop').children].filter(el => el !== back);
-    others.forEach(el => el.inert = true);
-    floatDlg(back);
-    // the player's logo on each button: green for Spotify, red for YouTube Music
-    redLogoUrl(url => { const i = back.querySelector('.svc-yt .svc-logo'); if (i) i.style.backgroundImage = `url(${url})`; }, 'ytm');
-    redLogoUrl(url => { const i = back.querySelector('.svc-sc .svc-logo'); if (i) i.style.backgroundImage = `url(${url})`; }, 'sc');
-    redLogoUrl(url => { const i = back.querySelector('.svc-nd .svc-logo'); if (i) i.style.backgroundImage = `url(${url})`; }, 'nd');
+    // a new install starts with nothing ticked; after an update, what showed until now is ticked
+    const fresh = !LS.get('service', '') && !LS.get('svcShow', null);
+    const on = new Set(fresh ? [] : svcShown());
+    const { back, close } = svcDialog('Your music services',
+      `<div class="dlg-msg">Which services do you use? Only these will show in Soranix.</div>` +
+      `<div class="svc-pick svc-tick">` + Object.entries(SVC_CLS).map(([k, cls]) =>
+        `<button class="btn svc-btn ${cls}" data-s="${k}" role="checkbox"><b class="svc-box"></b><i class="svc-logo"></i>${svcName(k)}</button>`).join('') + `</div>` +
+      `<div class="svc-foot-row"><div class="dlg-note">Change this any time in Settings > Music service.</div>` +
+      `<button class="btn sm" data-all></button><button class="btn sm" data-ok>Continue</button></div>`);
+    const ok = back.querySelector('[data-ok]'), all = back.querySelector('[data-all]'), tiles = [...back.querySelectorAll('[data-s]')];
+    const draw = () => {
+      for (const b of tiles) b.setAttribute('aria-checked', on.has(b.dataset.s));
+      ok.disabled = !on.size; all.textContent = on.size === tiles.length ? 'Untick all' : 'Tick all';
+    };
+    tiles.forEach(b => b.onclick = () => { const k = b.dataset.s; on.has(k) ? on.delete(k) : on.add(k); draw(); });
+    all.onclick = () => { const full = on.size === tiles.length; on.clear(); if (!full) tiles.forEach(b => on.add(b.dataset.s)); draw(); };
+    ok.onclick = () => {
+      svcSave(SVC_SWITCH.map(x => x[0]).filter(k => on.has(k)));
+      LS.set('svcPicked', svcAllKeys());
+      // the service Soranix remembered isn't used any more: it's asked again
+      if (!on.has(LS.get('service', ''))) LS.del('service');
+      close(); resolve();
+    };
+    draw(); (on.size ? ok : tiles[0]).focus();
+  });
+}
+async function chooseService() {
+  if (!window.desktop?.ytm) return 'spotify';       // browser copy: Spotify only
+  // just switched with the logo or Settings: no need to ask again
+  const now = LS.get('serviceNow', '');
+  if (now) { LS.del('serviceNow'); return now; }
+  if (LS.get('svcPicked', '') !== svcAllKeys()) await pickServices();
+  for (;;) {
+    const saved = LS.get('service', ''), shown = svcShown();
+    if (saved && !LS.get('serviceAsk', true)) return saved;
+    if (shown.length === 1) { LS.set('service', shown[0]); return shown[0]; }   // only one: nothing to ask
+    const s = await askService(saved, shown);
+    if (s) return s;
+    await pickServices();   // "Edit services"
+  }
+}
+function askService(saved, shown) {
+  return new Promise(resolve => {
+    const list = Object.keys(SVC_CLS).filter(k => shown.includes(k));
+    const { back, close } = svcDialog('Choose your music',
+      `<div class="dlg-msg">What should Soranix play?</div>` +
+      `<div class="svc-pick">` + list.map(k => `<button class="btn svc-btn ${SVC_CLS[k]}" data-s="${k}"${k === 'lf' ? ' title="Play local music files from your PC (no sign-in, no internet)"' : ''}><i class="svc-logo"></i>${svcName(k)}</button>`).join('') + `</div>` +
+      `<label class="svc-remember"><input type="checkbox" data-r> Remember my choice (change it later in Settings)</label>` +
+      `<div class="svc-foot-row"><button class="btn sm" data-edit title="Choose which services show here and in the logo's switch">Edit services</button></div>`);
     // the last choice gets the keyboard, so Enter repeats it
     (back.querySelector(`[data-s="${saved || 'spotify'}"]`) || back.querySelector('[data-s]')).focus();
+    back.querySelector('[data-edit]').onclick = () => { close(); resolve(''); };
     back.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
       const s = b.dataset.s;
       LS.set('service', s); LS.set('serviceAsk', !back.querySelector('[data-r]').checked);
-      others.forEach(el => el.inert = false);
-      back.remove(); resolve(s);
+      close(); resolve(s);
     });
   });
 }
@@ -227,24 +283,36 @@ function serviceMenu() {
     { label: 'SoundCloud (test)', check: cur === 'sc', disabled: !window.desktop?.sc, fn: () => cur !== 'sc' && switchService('sc') },
     { label: 'Local player (your PC)', check: cur === 'lf', disabled: !window.desktop?.lf, fn: () => cur !== 'lf' && switchService('lf') },
     { label: 'Navidrome (your server)', check: cur === 'nd', disabled: !window.desktop?.ndapi, fn: () => cur !== 'nd' && switchService('nd') },
+    { label: 'Plex (your server)', check: cur === 'px', disabled: !window.desktop?.pxapi, fn: () => cur !== 'px' && switchService('px') },
+    { label: 'Radio (radio-browser.info)', check: cur === 'rb', disabled: !window.desktop?.rbapi, fn: () => cur !== 'rb' && switchService('rb') },
+    { label: 'Pandora (USA only)', check: cur === 'pd', disabled: !window.desktop?.pdapi, fn: () => cur !== 'pd' && switchService('pd') },
     '-',
-    { label: "Show in the logo's switch", sub: () => SVC_SWITCH.map(([k, , name]) => ({ label: name, check: svcShown().includes(k),
+    { label: 'Services to show', sub: () => SVC_SWITCH.map(([k, , name]) => ({ label: name, check: svcShown().includes(k),
       fn: () => { const on = svcShown(), next = on.includes(k) ? on.filter(x => x !== k) : [...on, k];
-        if (next.length) LS.set('svcShow', next); else showMsg('KEEP AT LEAST ONE SERVICE', 2500); } })) },
+        if (next.length) svcSave(next); else showMsg('KEEP AT LEAST ONE SERVICE', 2500); } })) },
     { label: 'Ask every time Soranix starts', check: LS.get('serviceAsk', true), fn: () => LS.set('serviceAsk', !LS.get('serviceAsk', true)) },
   ];
 }
 
 // the logo's switch, left to right (Navidrome first, the Local player last); Settings > Music
-// service > Show in the logo's switch picks which of them show (all, unless you choose)
+// service > Services to show picks which of them show, here and in "Choose your music"
 const SVC_SWITCH = [
+  ['px', 'PLEX', 'Plex', 'Play your Plex Media Server'],
   ['nd', 'NAVIDROME', 'Navidrome', 'Play your Navidrome server'],
+  ['rb', 'RADIO', 'Radio', 'Play live online radio (radio-browser.info)'],
   ['spotify', 'SPOTIFY', 'Spotify', 'Play Spotify'],
   ['ytm', 'YT MUSIC', 'YouTube Music', 'Play YouTube Music (test)'],
   ['sc', 'SOUNDCLOUD', 'SoundCloud', 'Play SoundCloud (test)'],
+  ['pd', 'PANDORA', 'Pandora', 'Play Pandora stations (USA only)'],
   ['lf', 'LOCAL', 'Local player', 'Play local music files from your PC'],
 ];
-const svcShown = () => { const v = LS.get('svcShow', null); return Array.isArray(v) && v.length ? v : SVC_SWITCH.map(x => x[0]); };
+// (a service added after you chose shows too: only the ones you unticked stay hidden)
+const svcShown = () => {
+  const v = LS.get('svcShow', null), all = SVC_SWITCH.map(x => x[0]);
+  if (!Array.isArray(v) || !v.length) return all;
+  const known = LS.get('svcKnown', null) || ['nd', 'spotify', 'ytm', 'sc', 'lf'];
+  return all.filter(k => v.includes(k) || !known.includes(k));
+};
 
 /* ---------- the logo: a two-position switch, Spotify / YouTube Music ----------
    Click the logo on the player: a small switch slides out. Pick the other side and Soranix
@@ -261,7 +329,7 @@ function serviceSwitch() {
   // (the outer box is placed in screen pixels; the inner one is zoomed like the player)
   el.innerHTML = `<div class="svcfly-in"><div class="svcfly-title">MUSIC SERVICE</div>` +
     `<div class="svc-toggle on-${cur}"><i class="knob"></i>` +
-    list.map(([k, short, , tip]) => `<span data-s="${k}" title="${tip}">${short}</span>`).join('') + `</div></div>`;
+    list.map(([k, short, , tip]) => `<span data-s="${k}" title="${tip}">${k === 'px' ? '<b>PL</b><b>EX</b>' : short}</span>`).join('') + `</div></div>`;
   el.querySelector('.svc-toggle').style.width = list.length * 80 + 'px';
   knobAt(cur);
   $('#desktop').appendChild(el);
@@ -337,7 +405,7 @@ function redTheme() {
     for (const r of rules) {
       if (r.cssRules && !r.selectorText) { scan(r.cssRules); continue; }   // @media and the like
       // the logo is tinted as a whole below (recolouring its rules too would hide the picture)
-      if (!r.selectorText || !r.style || /\.badge|#acct|svc-sp|svc-yt|svc-sc|svc-nd/.test(r.selectorText)) continue;   // (mixed playlists keep each service's colour)
+      if (!r.selectorText || !r.style || /\.badge|#acct|svc-sp|svc-yt|svc-sc|svc-nd|svc-px|svc-rb|svc-pd/.test(r.selectorText)) continue;   // (mixed playlists keep each service's colour)
       const decl = [];
       // a rule with green in it is copied whole (its other parts too), so the red copies
       // override each other in the same order as the originals do
@@ -376,9 +444,14 @@ function redLogoUrl(use, svc = YT.svc) {
   if (kept) return use(kept);
   // the logo's own colour, exactly (YouTube Music #FF0033, SoundCloud #FF5500): its main green
   // becomes that colour, and every other green pixel keeps its shade relative to the main one
-  const hex = WEB[svc].logoColor, T = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16) / 255);
-  const tMx = Math.max(...T), tMn = Math.min(...T), tD = tMx - tMn, tL = (tMx + tMn) / 2, tS = tD / (1 - Math.abs(2 * tL - 1));
-  let tH = tMx === T[0] ? ((T[1] - T[2]) / tD) % 6 : tMx === T[1] ? (T[2] - T[0]) / tD + 2 : (T[0] - T[1]) / tD + 4; tH *= 60; if (tH < 0) tH += 360;
+  // (logoColor2: the logo's right half in a second colour, e.g. Plex's orange and black)
+  const tone = hex => {
+    const T = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16) / 255);
+    const tMx = Math.max(...T), tMn = Math.min(...T), tD = tMx - tMn, tL = (tMx + tMn) / 2, tS = tD ? tD / (1 - Math.abs(2 * tL - 1)) : 0;
+    let tH = !tD ? 0 : tMx === T[0] ? ((T[1] - T[2]) / tD) % 6 : tMx === T[1] ? (T[2] - T[0]) / tD + 2 : (T[0] - T[1]) / tD + 4; tH *= 60; if (tH < 0) tH += 360;
+    return { tH, tS, tL };
+  };
+  const ONE = tone(WEB[svc].logoColor), TWO = WEB[svc].logoColor2 ? tone(WEB[svc].logoColor2) : ONE;
   const hsl = (h, s, l) => { const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return [0, 8, 4].map(n => Math.round((l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))) * 255)); };
   const img = new Image();
   img.onload = () => {
@@ -396,6 +469,7 @@ function redLogoUrl(use, svc = YT.svc) {
     // the logo's body (its mid greens) becomes exactly the colour; its darker edge and its
     // highlight stay darker / lighter in the same colour, so it keeps a little depth
     for (const [i, l] of greens) {
+      const { tH, tS, tL } = (i / 4) % c.width < c.width / 2 ? ONE : TWO;
       const L = l < 0.38 ? tL * (l / 0.38) * 0.85 : l > 0.62 ? tL + (1 - tL) * ((l - 0.62) / 0.38) * 0.8 : tL;
       const [R, G, B] = hsl(tH, tS, Math.min(1, Math.max(0, L))); p[i] = R; p[i + 1] = G; p[i + 2] = B;
     }
@@ -414,6 +488,7 @@ function redLogoUrl(use, svc = YT.svc) {
    lyrics for a month. Failed answers are never kept. */
 const YT_KEEP = { list: 30 * 60000, search: 864e5, lookup: 30 * 864e5 };   // 30 minutes, a day, 30 days
 async function ytCached(key, keepFor, load, fresh = false) {
+  if (YT.svc === 'pd' && /^(liked|pl:)/.test(key)) return load();   // (Pandora: a station's songs are new each time)
   if (!fresh) {
     const c = await DB.get(YT.svc + ':' + key);
     // (an empty answer, "nothing found", is asked again after a day: the service may have it by then)
@@ -476,6 +551,7 @@ const ytPlayer = {
         album: { name: item?.album || st.album || '', uri: '', images: item?.imgLarge ? [{ url: item.imgLarge, width: 544 }] : big ? [{ url: big.url, width: big.size }] : [] },
       } },
     };
+    if (YT.svc === 'rb' && typeof rbOnAir === 'function') rbOnAir(YT.last.track_window.current_track, sid);   // (Radio: the song on air)
     return YT.last;
   },
 };
@@ -484,7 +560,7 @@ const ytRow = s => s && ({
   // (SoundCloud Go+ songs, which SoundCloud only plays for Go+ members, are marked)
   type: 'track', uri: W().pre + s.videoId, id: s.videoId, name: s.title + (s.type === 'SNIP' ? ' (Go+)' : ''), url: s.url || '',
   artist: s.artists.join(', '), artists: s.artists.map(n => ({ id: '', name: n })),
-  album: s.album || '', dur: s.dur, img: s.img, imgLarge: s.imgLarge, ctx: null,
+  album: s.album || '', albumId: s.albumId || '', dur: s.dur, img: s.img, imgLarge: s.imgLarge, ctx: null,
   mvt: s.type || '',   // ATV = audio track; OMV / UGC = a video
 });
 /* Which upload to play for a row: always the audio track (a video's audio track is looked up
@@ -662,10 +738,26 @@ function ytWatch() {
   if (st.ps === 1 && cur && cur.id === sid && !QU.items.length && S.repeat !== 2 && nx && svcOfRow(nx) !== W().row && st.dur && st.dur - st.pos < 1300) {
     YT.advancing = Date.now(); return mixHandoff(S.plCur + 1);
   }
+  const ours = (cur && cur.id === sid) || YT.queuedId === sid;
+  // YouTube Music's own autoplay joins its next song onto the one playing (gapless), so the
+  // "ended" state never comes and the page's length is the joined stream's, not the song's.
+  // A song we didn't start, right after one of ours was at its end, counts as ours having ended.
+  // (not while our next song is still loading: the one that ended is still there then; and the
+  // sleep timer's "End of this song" stops there)
+  const tookOver = !ours && sid && sid !== YT.endedId && YT.endOfOurs && Date.now() - YT.endOfOurs < 5000 && !S.sleepEnd;
+  // (at its end by the list's length: the page's length can be the joined stream's)
+  const len = (cur && cur.id === sid ? cur.dur : YT.queuedItem?.id === sid ? YT.queuedItem.dur : 0) || 0;
+  const atEnd = (st.dur && st.dur - st.pos < 3000) || (len && len - st.pos < 3000);
+  if (ours && atEnd) { YT.endOfOurs = Date.now(); YT.endedId = sid; } else if (tookOver) YT.endOfOurs = 0;
   // a song of ours ended (from the playlist, or one you queued): next one
-  if (st.ps === 0 && ((cur && cur.id === sid) || YT.queuedId === sid)) {
+  if ((st.ps === 0 && ours) || tookOver) {
     YT.advancing = Date.now();
-    if (S.repeat === 2) { ytCall('seek', 0); ytCall('play'); return; }
+    if (S.repeat === 2) {
+      if (!tookOver) { ytCall('seek', 0); ytCall('play'); return; }
+      // (the song that ended again, not YouTube Music's: a queued one is queued once more)
+      if (YT.endedId === YT.queuedId && YT.queuedItem) { QU.items.unshift(YT.queuedItem); return ytPlayQueued(); }
+      return ytPlayIndex(S.plCur);
+    }
     if (QU.items.length) return ytPlayQueued();
     if (S.plCur + 1 < S.now.length || S.repeat === 1 || S.shuffle) ytPlayer.nextTrack();
   }
@@ -692,7 +784,7 @@ function ytTreeHead() {
   $('#treehead').innerHTML =
     `<div class="th-top"><span class="th-title">${W().name}</span>${thToggles()}` +
     `<button class="btn sm th-plus" id="th-refresh" title="Load your playlists again">⟳</button>` +
-    (W().edit && (YT.svc !== 'nd' || YT.signedIn) ? `<button class="btn sm th-plus" id="th-new" title="New ${W().name} playlist">+</button>` : '') + `</div>`;
+    (W().edit && (!['nd', 'px'].includes(YT.svc) || YT.signedIn) ? `<button class="btn sm th-plus" id="th-new" title="New ${W().name} playlist">+</button>` : '') + `</div>`;
   $('#th-refresh').onclick = () => ytLoadPlaylists(true);
   thTogglesWire();
   if ($('#th-new')) $('#th-new').onclick = () => scNewPlaylist([]);
@@ -703,13 +795,17 @@ function ytRenderTree() {
     ...(YT.svc === 'sc' && YT.blocked ? [['scverify', 'Verify SoundCloud (bot check)']] : []),
     ['ytsearch', 'Search ' + W().name], ['ythome', 'Discover new music'],
     ['grp', 'Your library'],
-    ...(YT.signedIn ? [['ytliked', W().liked], ...(YT.svc === 'nd' ? ndTreeNodes() : []), ['grp', 'Playlists' + (YT.playlists.length ? ` (${YT.playlists.length})` : '')],
-      ...YT.playlists.map(p => ['ytpl:' + p.id, p.name, 1])]
+    ...(YT.svc === 'rb' ? [['ytliked', W().liked]]
+      : YT.signedIn ? [['ytliked', W().liked], ...(YT.svc === 'nd' ? ndTreeNodes() : YT.svc === 'px' ? pxTreeNodes() : []), ['grp', 'Playlists' + (YT.playlists.length ? ` (${YT.playlists.length})` : '')],
+        ...YT.playlists.filter(p => !(YT.svc === 'pd' && p.quickMix)).map(p => ['ytpl:' + p.id, p.name, 1])]
       // (SoundCloud: its own sign-in refuses Soranix's built-in browser, so a token from your browser)
       : YT.svc === 'sc' ? [['scsignin', 'Sign in to SoundCloud'], ['scpaste', 'Sign in with authorized token']]
-        : YT.svc === 'nd' ? [['ndlogin', 'Connect to your server']] : [['ytlogin', 'Sign in to ' + W().name]]),
+        : YT.svc === 'nd' ? [['ndlogin', 'Connect to your server']]
+          : YT.svc === 'px' ? [['pxsignin', 'Sign in with Plex.tv'], ['pxlogin', 'Connect with Server URL & Token']]
+            : YT.svc === 'pd' ? [['pdlogin', 'Sign in to Pandora']]
+            : [['ytlogin', 'Sign in to ' + W().name]]),
     // (the YouTube Music window itself stays hidden; it only shows for signing in, when you're signed out)
-    ...(YT.signedIn ? [['grp', 'Account'], ['ytlogout', 'Log out' + (YT.account ? ' ' + YT.account : '')]] : []),
+    ...(YT.signedIn && YT.svc !== 'rb' ? [['grp', 'Account'], ['ytlogout', 'Log out' + (YT.account ? ' ' + YT.account : '')]] : []),
   ];
   $('#tree').innerHTML = nodes.map(([id, label, lvl]) => id === 'grp'
     ? `<div class="node grp">${esc(label)}</div>`
@@ -755,7 +851,11 @@ async function ytOpenNode(id) {
     return ytList({ node: id, title: p?.name || 'Playlist', sub: p?.sub || W().name, img: p?.img }, () => ytCached('pl:' + id.slice(5), YT_KEEP.list, () => ytCall('playlist', id.slice(5))), { localTabs: true });
   }
   if (id === 'ndlogin') return ndConnect();
+  if (id === 'pdlogin') return pdConnect();
   if (id.startsWith('ndstar')) return ndOpenStarred(id);
+  if (id === 'pxsignin') return pxPinConnect();
+  if (id === 'pxlogin') return pxConnect();
+  if (id.startsWith('pxstar')) return pxOpenStarred(id);
   if (id === 'scsignin') {
     libStatus('Sign in on SoundCloud\'s page in the window that opened. It closes by itself once you\'re in.');
     ytCall('signin').catch(e => libStatus(e.message));
@@ -791,7 +891,7 @@ async function ytOpenNode(id) {
   }
   if (id === 'ytshow') return ytCall('show');
   if (id === 'ytlogout') {
-    if (!(await winConfirm(`Log out of ${W().name}${YT.account ? ' (' + YT.account + ')' : ''}?\n\nYour ${{ sc: 'SoundCloud sign-in', nd: 'Navidrome login' }[YT.svc] || 'Google sign-in'} in Soranix is removed; you can sign in again from the library.`, { title: 'LOG OUT', ok: 'Log out' }))) return;
+    if (!(await winConfirm(`Log out of ${W().name}${YT.account ? ' (' + YT.account + ')' : ''}?\n\nYour ${{ sc: 'SoundCloud sign-in', nd: 'Navidrome login', px: 'Plex login', pd: 'Pandora login' }[YT.svc] || 'Google sign-in'} in Soranix is removed; you can sign in again from the library.`, { title: 'LOG OUT', ok: 'Log out' }))) return;
     await ytCall('logout').catch(() => {});
     for (const k of await DB.keys()) if (k.startsWith(YT.svc + ':') && /^\w+:(liked|playlists|pl:|account)/.test(k)) await DB.del(k);   // your lists go with the account
     Object.assign(YT, { signedIn: false, account: '', playlists: [] });
@@ -814,26 +914,34 @@ function ytItem(it) {
 }
 async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
   q = String(q || '').trim(); if (!q) return;
+  if (YT.svc === 'pd') filter = 'playlists';   // (Pandora: stations to start, from an artist, song or genre)
   L.q = q; YT.searchTab = filter;
   const kind = { albums: 'album', artists: 'artist', playlists: 'playlist' }[filter] || 'track';
-  const view = { node: 'ytsearch', title: 'Search: ' + q, sub: W().name, kind, rows: [], loading: true, tabs: YT.svc === 'sc' ? SC_TABS : YT.svc === 'nd' ? ND_TABS : YT_TABS, tabKey: filter, onTab: k => ytSearch(q, k, false) };
+  const view = { node: 'ytsearch', title: 'Search: ' + q, sub: W().name, kind, rows: [], loading: true, tabs: YT.svc === 'sc' ? SC_TABS : YT.svc === 'nd' ? ND_TABS : YT.svc === 'px' ? PX_TABS : YT.svc === 'rb' ? RB_TABS : YT.svc === 'pd' ? [['playlists', 'Start a station']] : YT_TABS, tabKey: filter, onTab: k => ytSearch(q, k, false) };
   setView(view, push);
   try {
     const f = filter === 'all' ? '' : filter;
-    const first = await ytCached(`q3:${filter}:${q.toLowerCase()}`, YT_KEEP.search, () => ytCall('findPage', q, f));
+    const page = (tab, f) => ytCached(`q3:${tab}:${q.toLowerCase()}`, YT_KEEP.search, () => ytCall('findPage', q, f));
+    // YouTube Music's mixed "All" results have only about 15 songs and no next page: the Songs
+    // results (the same saved answer as the Songs tab's) are asked for along with them and follow them
+    const both = filter === 'all' && YT.svc === 'ytm';
+    const [first, songs1] = await Promise.all([page(filter, f), both ? page('songs', 'songs').catch(() => null) : null]);
     view.rows = first.items.map(ytItem).filter(r => r && r.type === kind);
+    const addNew = items => { const seen = new Set(view.rows.map(x => x.uri || x.id)); view.rows.push(...items.map(ytItem).filter(x => x && x.type === kind && !seen.has(x.uri || x.id) && seen.add(x.uri || x.id))); };
+    if (songs1) addNew(songs1.items);
     if (!view.rows.length) view.empty = 'Nothing found.';
-    // More: the next page of results (up to 500 in all)
-    let next = first.next, busy = false;
+    // More: the next page of results (up to 500 in all); in All, the next page of the Songs results
+    let next = first.next, busy = false, fMore = f;
+    if (both && !next) { fMore = 'songs'; next = songs1 ? songs1.next : 'songs'; }   // ('songs': they didn't load, More tries again)
     view.canMore = () => !!next && !busy && view.rows.length < 500;
     view.onMore = async () => {
       if (!view.canMore()) return;
       busy = true; renderView(); libStatus('Loading more...');
       try {
-        const r = await ytCall('findPage', q, f, next);
+        const r = next === 'songs' ? await ytCall('findPage', q, 'songs') : await ytCall('findPage', q, fMore, next);
         next = r.next;
-        const seen = new Set(view.rows.map(x => x.uri || x.id)), before = view.rows.length;
-        view.rows.push(...r.items.map(ytItem).filter(x => x && x.type === kind && !seen.has(x.uri || x.id) && seen.add(x.uri || x.id)));
+        const before = view.rows.length;
+        addNew(r.items);
         if (view.rows.length === before) { next = null; libStatus('Nothing more found.'); }
         else libStatus(view.rows.length + ' results.');
       } catch (e) { libStatus('Could not load more: ' + e.message); }
@@ -865,7 +973,7 @@ async function ytHome() {
     const cur = () => st[+view.tabKey];
     // sections with a "More" page use it; the others (Listen again: your history; the rest: fresh
     // picks from YouTube Music) add what's new, until there's nothing new
-    view.canMore = () => { const c = cur(); return (YT.svc === 'ytm' || YT.svc === 'nd') && !!c && !c.busy && !c.done && (c.more ? (c.opened ? !!c.next : true) : true); };
+    view.canMore = () => { const c = cur(); return (YT.svc === 'ytm' || YT.svc === 'nd' || YT.svc === 'px' || YT.svc === 'rb') && !!c && !c.busy && !c.done && (c.more ? (c.opened ? !!c.next : true) : true); };
     view.onMore = async () => {
       const c = cur(); if (!c || c.busy || !view.canMore()) return;
       c.busy = true; renderView(); libStatus('Loading more...');
@@ -1042,6 +1150,7 @@ async function openWebArtist(w) {
 function webSongMenuItems(tracks, src) {
   const mine = tracks.filter(t => svcOfRow(t) === W().row && t.id);
   if (!mine.length) return [];
+  if (YT.svc === 'pd') return pdSongMenuItems(mine);
   const sc = !!W().edit, inLiked = src?.from === 'lib' && L.view?.node === 'ytliked';
   const own = sc && src?.from === 'lib' ? scOpenOwn() : null;
   return [
@@ -1093,6 +1202,8 @@ function webItemLink(r) {
   if (r.link) return r.link;   // (SoundCloud gives every item its page, its own mixes too)
   if (YT.svc === 'sc') return String(r.id).startsWith('urn:') ? '' : 'https://soundcloud.com' + r.id;
   if (YT.svc === 'nd') return ndLink(r);
+  if (YT.svc === 'px') return pxLink(r);
+  if (YT.svc === 'pd') return '';   // (Pandora's stations have no public page)
   return r.type === 'playlist' ? 'https://music.youtube.com/playlist?list=' + r.id : 'https://music.youtube.com/browse/' + r.id;
 }
 /* SoundCloud: make a playlist, and like / unlike someone's playlist or album; the library list is
@@ -1219,7 +1330,7 @@ function scLikeItems(r) {
   if (!W()?.edit || !YT.signedIn || !['playlist', 'album'].includes(r.type) || String(r.id).startsWith('urn:')) return [];
   const have = YT.playlists.find(p => p.id === r.id);
   if (have?.own) return scOwnItems(have);
-  if (YT.svc === 'nd') return [];   // (Navidrome: other people's playlists can't be liked)
+  if (YT.svc === 'nd' || YT.svc === 'px') return [];   // (Navidrome/Plex: other people's playlists can't be liked)
   return ['-', have ? { label: 'Unlike on SoundCloud (remove from library)', fn: () => scLikePlaylist(r, false) }
     : { label: 'Like on SoundCloud (save to library)', key: 'L', fn: () => scLikePlaylist(r, true) }];
 }
@@ -1249,8 +1360,8 @@ function webContainerMenu(r) {
     { label: 'Add to queue', key: 'Q', fn: withSongs(t => addToQueue(t)) },
     { label: 'Add to Soranix playlist', key: 'E', fn: withSongs(t => { const n = plAdd(t, false); showMsg(`ADDED ${songs(n).toUpperCase()} TO PLAYLIST`); }) },
     r.type === 'artist' && { label: 'Artist info (Wikipedia)', fn: () => openWebArtist({ name: r.name, img: r.imgLarge || r.img, id: r.id }) },
-    ...(YT.svc === 'nd' ? ndStarItems(r) : scLikeItems(r)),
-    window.desktop?.dl && r.type !== 'artist' && { label: 'Download...', fn: withSongs(t => downloadSongs(t, r.name)) },
+    ...(YT.svc === 'nd' ? ndStarItems(r) : YT.svc === 'px' ? pxStarItems(r) : YT.svc === 'pd' ? pdStationItems(r) : scLikeItems(r)),
+    window.desktop?.dl && r.type !== 'artist' && YT.svc !== 'pd' && { label: 'Download...', fn: withSongs(t => downloadSongs(t, r.name)) },
     link && '-',
     link && { label: `Copy ${W().name} link`, fn: () => copyText(link, 'LINK') },
   ].filter(Boolean);
@@ -1356,7 +1467,7 @@ async function playLink(lk) {
           const v = L.view;
           for (let i = 0; i < 100 && v?.loading; i++) await sleep(150);
           const n = SPW.plName?.[lk.id];
-          if (n?.name && L.view === v && v.title === 'Playlist') { v.title = n.name; v.sub = 'by ' + (n.owner || 'someone else'); renderView(); }
+          if (n?.name && L.view === v && v.title === 'Playlist') { v.title = n.name; v.sub = byOwner(n.owner); renderView(); }
         });
       }
       return;

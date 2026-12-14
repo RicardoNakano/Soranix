@@ -26,6 +26,8 @@ const fmt = ms => {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; s %= 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
 };
+// a song's length as shown: a live radio station (Radio, TuneIn), which has none, is "live"
+const fmtLen = (ms, uri) => (ms || !/^(rb|ti):/.test(uri || '') ? fmt(ms) : 'live');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /* ------------------------------------------------------------------ state */
@@ -154,7 +156,7 @@ async function reqSlot(bulk) {
     await sleep(Math.max(25, gap));
   }
 }
-async function api(path, { method = 'GET', body, bulk = false, cache = 0 } = {}, attempt = 0) {
+async function api(path, { method = 'GET', body, bulk = false, cache = 0, webApi = false } = {}, attempt = 0) {
   // YouTube Music mode: Spotify is never asked for anything
   if (YT.on) throw Object.assign(new Error('not available with YouTube Music'), { status: 0, ytm: true });
   // Spotify Free mode: reads and edits go through the open.spotify.com web session (no Client ID)
@@ -165,13 +167,14 @@ async function api(path, { method = 'GET', body, bulk = false, cache = 0 } = {},
     if (c && Date.now() - c.at < cache) return c.j;
   }
   // heavy reads: through the Spotify web session when it's there (no Web API request at all)
-  if (method === 'GET' && attempt === 0 && SPW.on) {
+  if (method === 'GET' && attempt === 0 && SPW.on && !webApi) {
     try { const j = await spwRoute(path); if (j) { if (cache) saveAnswer(path, j); return j; } }
     catch (e) {
       SPW.fails++; console.log('[spw]', reqKey(path), e.message);
       if (/signed out|not signed in|429/.test(e.message)) { SPW.ok = false; SPW.checked = Date.now(); }   // (a minute on the Web API, then it looks again)
     }
   }
+  if (method === 'GET' && /\/search\?.*\blimit=25\b/.test(path)) return searchInParts(path, cache);
   const key = reqKey(path);
   const held = (REQ.keyPause[key] || 0) - Date.now();
   if (held > 0) {   // Spotify told us to leave this kind of request alone for a while
@@ -214,6 +217,31 @@ async function api(path, { method = 'GET', body, bulk = false, cache = 0 } = {},
   }
   if (REQ.keyPause[key]) { delete REQ.keyPause[key]; LS.set('reqPause', REQ.keyPause); }
   if (cache && method === 'GET' && j) saveAnswer(path, j);
+  return j;
+}
+
+/* A search page of 25 results from Spotify's Web API, which gives apps like this only 10 at a
+   time: 10 + 10 + 5, one after the other, and no further than there are results. (The Spotify web
+   session gives all 25 in one request; this is only used without it.) */
+async function searchInParts(path, cache) {
+  const u = new URL(path.startsWith('http') ? path : API + path), name = u.searchParams.get('type') + 's';
+  const from = +u.searchParams.get('offset') || 0, to = from + 25;
+  let at = from, out = null, more = true, broke = false;
+  while (more && at < to) {
+    const n = Math.min(10, to - at);
+    u.searchParams.set('limit', n); u.searchParams.set('offset', at);
+    let part;
+    // (a later part that fails: what's here already is shown, and More goes on from there)
+    try { part = (await api(u.href, { webApi: true }))?.[name]; } catch (e) { if (!out) throw e; broke = true; break; }
+    if (!part) break;
+    if (out) out.items.push(...(part.items || [])); else out = { ...part, items: [...(part.items || [])], offset: from, limit: 25 };
+    at += n; more = !!part.next;
+  }
+  if (!out) return { [name]: { items: [], total: 0, offset: from, limit: 25, next: null } };
+  u.searchParams.set('limit', 25); u.searchParams.set('offset', at);
+  out.next = more ? u.href : null;
+  const j = { [name]: out };
+  if (cache && !broke) saveAnswer(path, j);
   return j;
 }
 
@@ -260,7 +288,7 @@ function onState(s) {
   const changed = (S.track?.uri) !== (t?.uri);
   Object.assign(S, { track: t, paused: s.paused, pos: s.position, dur: s.duration, ts: performance.now(), shuffle: s.shuffle, repeat: s.repeat_mode });
   if (!s.paused) S.stopped = false;
-  if (changed && S.track && S.sleepEnd) { S.sleepEnd = false; S.player?.pause(); showMsg('SLEEP TIMER: GOOD NIGHT', 4000); }
+  if (changed && S.track && S.sleepEnd) { S.sleepEnd = false; YT.endOfOurs = 0; S.player?.pause(); showMsg('SLEEP TIMER: GOOD NIGHT', 4000); }
   if (changed) { S.marqX = 0; renderPL(); markLibCurrent(); lyricsForCurrent(); eqSongChanged(t); queuePlayed(t); upNextSoon(); setTimeout(() => reportPlayer(), 1500); notePlayContext(s, t); }
   if (RADIO.on) radioTick(changed, s.paused);
   osMedia(changed);
@@ -277,7 +305,8 @@ setInterval(async () => {
   if (st.khz && st.khz !== S.khz) { S.khz = st.khz; dirty = true; }
   if (dirty) renderStatus();
 }, 2000);
-const curPos = () => (S.paused ? S.pos : Math.min(S.dur, S.pos + performance.now() - S.ts));
+// (no length, a live radio station: the time runs on from when it started, as Winamp's does)
+const curPos = () => (S.paused ? S.pos : S.dur > 0 ? Math.min(S.dur, S.pos + performance.now() - S.ts) : S.pos + performance.now() - S.ts);
 
 function ready() {
   if (YT.on) { if (!YT.ready) showMsg(YT.blocked ? 'SOUNDCLOUD IS BLOCKING THIS CONNECTION FOR NOW - TRY AGAIN LATER' : W().up + ' IS STILL STARTING - ONE MOMENT', 2500); return YT.ready; }
@@ -494,7 +523,15 @@ function setBal(b) {
   $('#bal').style.setProperty('--h', Math.round(120 - Math.abs(b) * 1.2));
   skinSliders();
 }
-function showMsg(text, ms = 1200) { S.msg = text; S.msgUntil = performance.now() + ms; }
+/* a text of Soranix's own in the language picked in Settings (i18n.js) */
+const tr = s => window.I18n?.t(s) || s;
+const byOwner = o => `${tr('by')} ${o || tr('someone else')}`;
+// (the scrolling line is kept ready-made: made again when the language changes)
+document.addEventListener('soranix-language-change', () => {
+  renderStatus(); setupPixelText(); renderUpNext(); renderQueue();
+  setPx($('#vz-name'), tr(VZ_STYLES[VZ.style][1].toUpperCase()));
+});
+function showMsg(text, ms = 1200) { S.msg = tr(text); S.msgUntil = performance.now() + ms; }
 function renderStatus() {
   const st = $('#playstate');
   st.className = 'playstate ' + (!S.track || S.stopped ? 'stopped' : S.paused ? 'paused' : 'playing');
@@ -510,9 +547,9 @@ function renderStatus() {
   $('#ind-stereo').classList.toggle('on', on);
   if (S.track) {
     const idx = S.now.findIndex(x => x.uri === S.track.uri || x.id === S.track.id);
-    S.marqBase = `${idx >= 0 ? idx + 1 + '. ' : ''}${S.track.artists.map(a => a.name).join(', ')} - ${S.track.name} (${fmt(S.dur)})`;
+    S.marqBase = `${idx >= 0 ? idx + 1 + '. ' : ''}${S.track.artists.map(a => a.name).join(', ')} - ${S.track.name} (${fmtLen(S.dur, S.track.uri)})`;
   } else {
-    S.marqBase = YT.on ? `SORANIX - ${W().up} - PRESS EJECT TO PICK SOMETHING` : S.me ? 'SORANIX - PRESS EJECT OR PL TO PICK SOMETHING' : 'SORANIX - CONNECT YOUR SPOTIFY ACCOUNT IN THE LIBRARY WINDOW';
+    S.marqBase = tr(YT.on ? `SORANIX - ${W().up} - PRESS EJECT TO PICK SOMETHING` : S.me ? 'SORANIX - PRESS EJECT OR PL TO PICK SOMETHING' : 'SORANIX - CONNECT YOUR SPOTIFY ACCOUNT IN THE LIBRARY WINDOW');
   }
 }
 
@@ -528,16 +565,17 @@ function drawTime() {
   const cv = $('#timecv'), { c } = smoothCanvas(cv);
   const has = !!S.track && !S.stopped;
   const blinkOff = has && S.paused && Math.floor(performance.now() / 500) % 2;
-  const ms = S.remaining ? S.dur - curPos() : curPos();
+  const left = S.remaining && S.dur > 0;   // (time left: only for something with a length)
+  const ms = left ? S.dur - curPos() : curPos();
   const sec = Math.max(0, Math.floor(ms / 1000)), m = Math.min(99, Math.floor(sec / 60)), s = sec % 60;
   const lit = has && !blinkOff;
-  const key = `${m}:${s}:${lit}:${S.remaining}`;
+  const key = `${m}:${s}:${lit}:${left}`;
   if (key === lastTimeKey) return; // nothing changed: no repaint
   lastTimeKey = key;
-  if (skinTime(c, m, s, lit, S.remaining)) return;   // (a skin: its own digits)
-  if (smoothTime(c, m, s, has, lit, S.remaining)) return;   // (the Smooth theme: a real font)
+  if (skinTime(c, m, s, lit, left)) return;   // (a skin: its own digits)
+  if (smoothTime(c, m, s, has, lit, left)) return;   // (the Smooth theme: a real font)
   c.clearRect(0, 0, cv.width, cv.height);
-  c.fillStyle = lit && S.remaining ? '#00e000' : '#0b2a0b'; c.fillRect(1, 7, 5, 2);
+  c.fillStyle = lit && left ? '#00e000' : '#0b2a0b'; c.fillRect(1, 7, 5, 2);
   const str = String(m).padStart(2, '0') + String(s).padStart(2, '0');
   [8, 20, 35, 47].forEach((x, i) => digit(c, x, str[i], lit));
   c.fillStyle = lit ? '#00e000' : '#0b2a0b'; c.fillRect(31, 4, 2, 2); c.fillRect(31, 10, 2, 2);
@@ -547,6 +585,25 @@ function drawTime() {
    this is a simulated analyzer that moves with play/pause. */
 const vis = { bars: new Array(19).fill(0), peaks: new Array(19).fill(0), phase: [...Array(19)].map(() => Math.random() * 6.28) };
 let visIdle = false;
+// The player's analyser in the skin's own colours when it has them (viscolor.txt, 24 colours as
+// in Winamp: 0 the background, 1 its dots, 2-17 the bars from the top row down, 18-22 the
+// oscilloscope, brightest in the middle, 23 the peaks); otherwise Soranix's green / yellow / red
+const visSkin = () => (SKIN.on && SKIN.vis?.length >= 24 ? SKIN.vis : null);
+const OSC_ROW = [3, 3, 2, 2, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
+function visBg(c, W, H) {
+  const v = visSkin(); if (!v) return;
+  c.fillStyle = v[0]; c.fillRect(0, 0, W, H);
+  c.fillStyle = v[1]; for (let x = 0; x < W; x += 2) for (let y = 1; y < H; y += 2) c.fillRect(x, y, 1, 1);
+}
+function visBarColor(y, H) {   // (y counted up from the bottom row)
+  const v = visSkin(); if (v) return v[2 + Math.min(15, Math.floor((H - 1 - y) * 16 / H))];
+  const f = y / H; return f > 0.8 ? '#e02000' : f > 0.55 ? '#e0c000' : '#00c000';
+}
+const visPeakColor = () => visSkin()?.[23] || '#a8a8c8';
+function visOscColor(row, H) {  // (row counted down from the top)
+  // (Winamp's middle is row 7 of 16; this oscilloscope's is row 8, hence the row above)
+  const v = visSkin(); return v ? v[18 + OSC_ROW[Math.max(0, Math.min(15, Math.floor(row * 16 / H) - 1))]] : '#00e000';
+}
 /* one analyser bar (and its falling peak): pixel rows in the classic look, a rounded glowing bar in Smooth */
 function visBar(c, i, H) {
   const x = i * 4;
@@ -561,23 +618,25 @@ function visBar(c, i, H) {
     return;
   }
   const bh = Math.round(vis.bars[i] * H);
-  for (let y = 0; y < bh; y++) { const f = y / H; c.fillStyle = f > 0.8 ? '#e02000' : f > 0.55 ? '#e0c000' : '#00c000'; c.fillRect(x, H - 1 - y, 3, 1); }
-  if (vis.peaks[i] > 0.02) { c.fillStyle = '#a8a8c8'; c.fillRect(x, H - 1 - Math.round(vis.peaks[i] * (H - 1)), 3, 1); }
+  for (let y = 0; y < bh; y++) { c.fillStyle = visBarColor(y, H); c.fillRect(x, H - 1 - y, 3, 1); }
+  if (vis.peaks[i] > 0.02) { c.fillStyle = visPeakColor(); c.fillRect(x, H - 1 - Math.round(vis.peaks[i] * (H - 1)), 3, 1); }
 }
 function drawVis() {
   const cv = $('#viscv'), { c, W, H } = smoothCanvas(cv);
   const playing = S.track && !S.paused && !S.stopped, t = performance.now() / 1000;
-  const settled = !playing && vis.bars.every(b => b < 0.01) && vis.peaks.every(p => p < 0.02);
+  // (the oscilloscope has no bars to fall: it's done as soon as the music stops)
+  const settled = !playing && (S.visMode !== 0 || (vis.bars.every(b => b < 0.01) && vis.peaks.every(p => p < 0.02)));
   if (settled && visIdle) return; // already blank: no repaint
   visIdle = settled;
   c.clearRect(0, 0, W, H);
   if (S.visMode === 2) return;
+  if (!settled) visBg(c, W, H);
   if (playing && audioLive()) return drawRealVis(c, W, H);
   if (S.visMode === 1) {
-    c.fillStyle = '#00e000';
     for (let x = 0; x < W; x++) {
       const a = playing ? Math.sin(x * 0.35 + t * 9) * 0.45 + Math.sin(x * 0.11 - t * 5) * 0.35 + (Math.random() - 0.5) * 0.3 : 0;
-      c.fillRect(x, Math.round(H / 2 + a * (H / 2 - 1)), 1, 1);
+      const y = Math.round(H / 2 + a * (H / 2 - 1));
+      c.fillStyle = visOscColor(y, H); c.fillRect(x, y, 1, 1);
     }
     return;
   }
@@ -666,6 +725,7 @@ function setupPL() {
     ['Reverse order', () => { S.pl.reverse(); S.plSel.clear(); renderPL(); }],
     ['Sort by title', () => { S.pl.sort((a, b) => a.name.localeCompare(b.name)); S.plSel.clear(); renderPL(); }],
     ['Sort by artist', () => { S.pl.sort((a, b) => a.artist.localeCompare(b.artist)); S.plSel.clear(); renderPL(); }],
+    ['Sort by file name', () => { const fn = t => (t.path || '').split(/[\\/]/).filter(Boolean).pop() || t.name || ''; S.pl.sort((a, b) => fn(a).localeCompare(fn(b), undefined, { sensitivity: 'base', numeric: true })); S.plSel.clear(); renderPL(); }],
   ]);
   $('#pl-list').onclick = e => openMenu(e, [
     // (a skin has no picture for the My lists button: it's here too)
@@ -690,7 +750,7 @@ function renderPL(save = true) {
   } else {
     box.innerHTML = S.pl.map((t, i) =>
       `<div class="plrow${S.plSel.has(i) ? ' sel' : ''}${cur && (t.uri === cur.uri || t.id === cur.id) ? ' cur' : ''}${' svc-' + svcOfRow(t)}" data-i="${i}">` +
-      `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmt(t.dur)}</span></div>`).join('');
+      `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmtLen(t.dur, t.uri)}</span></div>`).join('');
   }
   updPlTime();
   if (save) LS.set('pl', S.pl);
@@ -832,9 +892,9 @@ function toggleMyLists(on = !isShown('mx')) {
 function renderMyLists() {
   const box = $('#mx-lists'); if (!box) return;
   box.innerHTML = MIX.lists.length ? MIX.lists.map(l => {
-    const n = { sp: 0, yt: 0, sc: 0, lf: 0, nd: 0 }; l.songs.forEach(s => n[svcOfRow(s)]++);
+    const n = { sp: 0, yt: 0, sc: 0, lf: 0, nd: 0, px: 0, rb: 0, pd: 0 }; l.songs.forEach(s => n[svcOfRow(s)]++);
     return `<div class="mx-list${l.id === MXV.sel ? ' sel' : ''}" data-id="${esc(l.id)}" title="${esc(l.name)}">` +
-      `<span class="n">${esc(l.name)}</span><span class="c"><b class="svc-sp" title="Spotify songs">${n.sp}</b> <b class="svc-yt" title="YouTube Music songs">${n.yt}</b> <b class="svc-sc" title="SoundCloud songs">${n.sc}</b> <b class="svc-lf" title="Local songs">${n.lf}</b>${n.nd ? ` <b class="svc-nd" title="Navidrome songs">${n.nd}</b>` : ''}</span></div>`;
+      `<span class="n">${esc(l.name)}</span><span class="c"><b class="svc-sp" title="Spotify songs">${n.sp}</b> <b class="svc-yt" title="YouTube Music songs">${n.yt}</b> <b class="svc-sc" title="SoundCloud songs">${n.sc}</b> <b class="svc-lf" title="Local songs">${n.lf}</b>${n.nd ? ` <b class="svc-nd" title="Navidrome songs">${n.nd}</b>` : ''}${n.px ? ` <b class="svc-px" title="Plex songs">${n.px}</b>` : ''}${n.rb ? ` <b class="svc-rb" title="Radio stations">${n.rb}</b>` : ''}${n.pd ? ` <b class="svc-pd" title="Pandora songs">${n.pd}</b>` : ''}</span></div>`;
   }).join('') : '<div class="mx-empty">No lists yet.<br>Press New, or Save playlist window.</div>';
   const l = mixById(MXV.sel);
   $('#mx-head').textContent = l ? `${l.name}  \u00B7  ${songs(l.songs.length)}` : '';
@@ -1141,7 +1201,7 @@ function renderTreeHead() {
 const DC_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52c-.21.38-.45.87-.61 1.25a18.3 18.3 0 0 0-5.49 0c-.16-.38-.4-.87-.62-1.25a19.7 19.7 0 0 0-4.88 1.52C.53 9.05-.32 13.58.1 18.06a19.9 19.9 0 0 0 6.07 3.06c.49-.67.93-1.38 1.3-2.12-.71-.27-1.4-.6-2.04-.98.17-.13.34-.26.5-.4 3.93 1.8 8.18 1.8 12.06 0 .16.14.33.27.5.4-.65.38-1.33.71-2.04.98.37.74.81 1.45 1.3 2.12a19.8 19.8 0 0 0 6.07-3.06c.5-5.18-.84-9.67-3.55-13.69zM8.02 15.33c-1.18 0-2.16-1.09-2.16-2.42s.96-2.42 2.16-2.42 2.18 1.1 2.16 2.42c0 1.33-.96 2.42-2.16 2.42zm7.98 0c-1.18 0-2.16-1.09-2.16-2.42s.95-2.42 2.16-2.42 2.18 1.1 2.16 2.42c0 1.33-.95 2.42-2.16 2.42z"/></svg>';
 function thToggles() {
   return `<button class="btn sm th-tog${isShown('eq') ? ' on' : ''}" id="tog-eq" title="Up Next (the play queue)"><i></i>UP</button>` +
-    `<button class="btn sm th-tog${DCA.on ? ' on' : ''}" id="tog-dc" title="Discord: show what you're listening to"><i></i>${DC_ICON}</button>` +
+    `<button class="btn sm th-tog${DCA.on && !dcOff() ? ' on' : ''}" id="tog-dc"${dcOff() ? ' disabled' : ''} title="${dcOff() ? 'Discord activity is not available with Spotify Free' : "Discord: show what you're listening to"}"><i></i>${DC_ICON}</button>` +
     // Spotify only: the crown switches Spotify Premium (lit) and Spotify Free
     (YT.on || !window.desktop?.spw ? '' : `<button class="btn sm th-tog${spPremium() ? ' on' : ''}" id="tog-sp" title="${spPremium() ? 'Spotify Premium: click for Spotify Free (no Premium needed)' : 'Spotify Free: click for Spotify Premium'}"><i></i>${CROWN_ICON}</button>`);
 }
@@ -1350,7 +1410,10 @@ async function loadMore() {
   if (L.view?.onMore) return L.view.onMore();   // YouTube Music's Discover: more of the selected section
   const v = L.view; if (!v?.next) return;
   $('#lib-more').disabled = true;
-  try { const j = v.pick(await api(v.next, { cache: v.cache })); v.rows.push(...(j.items || []).map((it, i) => v.map(it, (j.offset || 0) + i)).filter(Boolean)); v.next = j.next; if (v.node?.startsWith('pl:')) savePlaylistPart(v); }
+  try { const j = v.pick(await api(v.next, { cache: v.cache })); const add = (j.items || []).map((it, i) => v.map(it, (j.offset || 0) + i)).filter(Boolean);
+    // (search: Spotify sometimes sends a result again on the next page)
+    const seen = new Set(v.search ? v.rows.map(r => r.uri) : []);
+    v.rows.push(...add.filter(r => !v.search || !r.uri || (!seen.has(r.uri) && seen.add(r.uri)))); v.next = j.next; if (v.node?.startsWith('pl:')) savePlaylistPart(v); }
   catch (e) { libStatus('Error: ' + e.message); }
   if (L.view === v) renderView();
 }
@@ -1415,7 +1478,7 @@ async function openPlaylist(p) {
   const mine = S.me && (p.ownerId === S.me.id || p.collab);
   if (!mine && await spwReady()) return openOwnPlaylist(p);
   if (!mine) {
-    const base = { node: 'pl:' + p.id, kind: 'track', title: p.name, sub: 'by ' + (p.owner || 'someone else'), img: p.img, ctx: p.uri };
+    const base = { node: 'pl:' + p.id, kind: 'track', title: p.name, sub: byOwner(p.owner), img: p.img, ctx: p.uri };
     const none = "Spotify didn't share this playlist's songs (a private playlist can't be listed). You can still press Play to hear it.";
     if (!window.desktop?.spotifyEmbed) return setView({ ...base, rows: [], empty: none });
     setView({ ...base, rows: [], loading: true });
@@ -1434,7 +1497,7 @@ async function openPlaylist(p) {
 async function openOwnPlaylist(p) {
   const node = 'pl:' + p.id;
   const mapItem = (it, pos) => { const r = mapTrack(it.item || it.track, { ctx: p.uri }); if (r) { r.pos = pos; if (it.uid) r.uid = it.uid; } return r; };
-  const base = { node, kind: 'track', title: p.name, sub: 'by ' + (p.owner || 'someone else'), img: p.img, ctx: p.uri };
+  const base = { node, kind: 'track', title: p.name, sub: byOwner(p.owner), img: p.img, ctx: p.uri };
   const c = await DB.get(node);
   if (c && p.snapshot && c.snapshot === p.snapshot) {
     // nothing changed on Spotify since we saved it: no requests at all (More continues where the saved part ends)
@@ -1548,6 +1611,7 @@ function openAlbum(a, node) {
   return loadPaged({ node, kind: 'track', title: a.name, sub: [a.artist, a.year].filter(Boolean).join(' - '), img: a.img, ctx: a.uri, cache: 90 * DAY },
     `/albums/${a.id}/tracks?limit=50`, t => mapTrack(t, { album: a.name, albumId: a.id, ctx: a.uri, img: a.img }));
 }
+// 25 results at a time; More adds the next 25
 function runSearch(q, push = true) {
   q = (q || '').trim(); if (!q) return;
   L.q = q; L.node = 'search'; renderTree();
@@ -1556,8 +1620,8 @@ function runSearch(q, push = true) {
   const map = { track: t => mapTrack(t), artist: mapArtist, album: mapAlbum, playlist: mapPlaylist, show: mapShow }[L.tab];
   if (!push && L.view) L.view = null;
   return loadPaged({
-    kind: L.tab, title: `Search: ${q}`, sub: types[L.tab], tabs: Object.entries(types), cache: DAY,
-  }, `/search?q=${encodeURIComponent(q)}&type=${L.tab}&limit=10${L.tab === 'show' ? '&market=from_token' : ''}`, map, j => j[L.tab + 's'] || { items: [] });
+    kind: L.tab, title: `Search: ${q}`, sub: types[L.tab], tabs: Object.entries(types), cache: DAY, search: true,
+  }, `/search?q=${encodeURIComponent(q)}&type=${L.tab}&limit=25${L.tab === 'show' ? '&market=from_token' : ''}`, map, j => j[L.tab + 's'] || { items: [] });
 }
 /* Discover new music: shown as a grid of covers. The last mix is kept, so opening it again (and
    at start, where it opens first) costs no requests; New mix makes a fresh one (4 searches). */
@@ -1745,9 +1809,14 @@ function setZoom(z) {
   savePos(); keepVisible(); updateClutter();
 }
 /* a size as a percent of Normal on this monitor (Size > Custom) */
-const zoomPct = z => Math.round(z * (window.devicePixelRatio || 1) * 100);
-/* Size that maps one drawn pixel to exactly N screen pixels (crisp, no blur) on this monitor. */
-const crispZoom = n => +(n / (window.devicePixelRatio || 1)).toFixed(4);
+const zoomPct = z => Math.round(z * (window.devicePixelRatio || 1) / pxUnit() * 100);
+/* Screen pixels per "pixel" of Normal: 1 on ordinary screens, 2 on Retina / HiDPI (so Normal is the
+   same apparent size as on a regular screen, not half of it). Fractional scales (125%, 150%) stay at 1. */
+const pxUnit = () => Math.max(1, Math.floor(window.devicePixelRatio || 1));
+/* Size that maps one drawn pixel to exactly N units of screen pixels (crisp, no blur) on this monitor. */
+const crispZoom = n => +(n * pxUnit() / (window.devicePixelRatio || 1)).toFixed(4);
+/* the desktop app's first-run size: Normal on Retina / HiDPI, Double on ordinary screens */
+const defaultZoom = () => crispZoom(pxUnit() > 1 ? 1 : 2);
 /* Monitors' usable areas in page coordinates. In the desktop app the page spans every
    monitor; in a browser it's just the page. */
 function displays() {
@@ -1760,7 +1829,15 @@ const primaryDisplay = () => displays().find(d => d.primary) || displays()[0];
 const displayBounds = d => ({ x: d.fx, y: d.fy, width: d.fw, height: d.fh });
 const displayOf = el => {
   const cx = el.offsetLeft + Math.min(el.offsetWidth / 2, 60), cy = el.offsetTop + 8;
-  return displays().find(d => cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h) || null;
+  const at = displays().find(d => cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h);
+  if (at) return at;
+  // that spot is off every screen (a window hanging over an edge): the screen showing most of it
+  let best = null, most = 0;
+  for (const d of displays()) {
+    const w = Math.min(el.offsetLeft + el.offsetWidth, d.x + d.w) - Math.max(el.offsetLeft, d.x), h = Math.min(el.offsetTop + el.offsetHeight, d.y + d.h) - Math.max(el.offsetTop, d.y);
+    if (w > 0 && h > 0 && w * h > most) { most = w * h; best = d; }
+  }
+  return best;
 };
 /* After a monitor is unplugged or rearranged, bring back any window whose title bar
    is no longer on a screen. */
@@ -1774,11 +1851,38 @@ function keepVisible() {
   }
   if (n) savePos();
 }
-/* Is the window's whole title bar on one monitor? (A window can hang off a screen's edge,
-   but never so far you can't grab it, and never across the gap between two screens.) */
+/* Can you still grab the window? A window may hang off a screen's edge or lie across two
+   monitors, however far you like, as long as a bit of its title bar (not just the buttons on it)
+   shows on some screen. */
+const GRAB = 24;   // pixels of title bar that have to show
+function grabParts(el) {
+  // the title bar's free stretches, between its buttons, measured from the window's left edge
+  const x0 = el.getBoundingClientRect().left, t = $('.title', el)?.getBoundingClientRect();
+  if (!t?.width) return [[0, el.offsetWidth]];
+  const parts = []; let at = t.left - x0;
+  const btns = $$('.title .tbtn', el).map(b => b.getBoundingClientRect()).filter(b => b.width).sort((a, b) => a.left - b.left);
+  for (const b of btns) { parts.push([at, b.left - x0]); at = Math.max(at, b.right - x0); }
+  parts.push([at, t.right - x0]);
+  const free = parts.filter(([a, b]) => b - a >= GRAB);
+  return free.length ? free : [[0, el.offsetWidth]];
+}
 function titleOnScreen(el) {
-  const r = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: Math.min(el.offsetHeight, 14) };
-  return displays().some(d => inside(r, d));
+  const x = el.offsetLeft, y = el.offsetTop, H = Math.min(el.offsetHeight, 14), parts = grabParts(el);
+  return displays().some(d => y >= d.y && y + H <= d.y + d.h &&
+    parts.some(([a, b]) => Math.min(x + b, d.x + d.w) - Math.max(x + a, d.x) >= GRAB));
+}
+/* Dropped too far out to grab again: moved back just far enough, not to the middle.
+   Windows moved together (docked to the player) go back together. */
+function pullBack(el, group = [el]) {
+  if (titleOnScreen(el)) return;
+  const x = el.offsetLeft, y = el.offsetTop, H = Math.min(el.offsetHeight, 14);
+  let best = null;
+  for (const d of displays()) for (const [a, b] of grabParts(el)) {
+    const nx = Math.min(Math.max(x, Math.ceil(d.x + GRAB - b)), Math.floor(d.x + d.w - GRAB - a)), ny = Math.min(Math.max(y, d.y), d.y + d.h - H);
+    const far = Math.hypot(nx - x, ny - y);
+    if (!best || far < best.far) best = { far, dx: nx - x, dy: ny - y };
+  }
+  if (best) for (const g of group) { g.style.left = g.offsetLeft + best.dx + 'px'; g.style.top = g.offsetTop + best.dy + 'px'; }
 }
 /* Put a window in the middle of the player's monitor (the main monitor if the player is lost),
    never in the middle of the whole desktop, which spans every monitor. */
@@ -1788,7 +1892,7 @@ function centreOnScreen(el) {
   el.style.left = Math.round(d.x + Math.max(0, (d.w - el.offsetWidth) / 2)) + 'px';
   el.style.top = Math.round(d.y + Math.max(0, (d.h - el.offsetHeight) / 2)) + 'px';
 }
-/* A window being opened that would land off-screen or between monitors: centre it instead. */
+/* A window being opened where you couldn't grab it: centre it instead. */
 function bringOnScreen(el) {
   if (titleOnScreen(el)) return;
   centreOnScreen(el); savePos();
@@ -1867,8 +1971,8 @@ function setupWindows() {
   // desktop app: classic 1x size by default (the size you use); browser: fit the window
   // desktop app: crisp double size (every drawn pixel = 2x2 screen pixels, like the classic
   // player's double-size mode). One-time switch for anyone still on the older smooth size.
-  if (window.desktop && !LS.get('crispV1')) { LS.set('crispV1', true); LS.set('zoom', crispZoom(2)); LS.del('pos'); }
-  const z = LS.get('zoom', window.desktop ? crispZoom(2) : innerHeight >= 980 ? 2 : innerHeight >= 760 ? 1.5 : 1);
+  if (window.desktop && !LS.get('crispV1')) { LS.set('crispV1', true); LS.set('zoom', defaultZoom()); LS.del('pos'); }
+  const z = LS.get('zoom', window.desktop ? defaultZoom() : innerHeight >= 980 ? 2 : innerHeight >= 760 ? 1.5 : 1);
   document.documentElement.style.setProperty('--z', z);
   const vis = LS.get('shown', { eq: false, pl: false, lib: true });
   for (const k of ['eq', 'pl', 'lib']) winEl(k).classList.toggle('hidden', !vis[k]);
@@ -1914,7 +2018,7 @@ function setupWindows() {
         if (group.includes(winEl('main'))) reportPlayer(true);
         reportShape();
       };
-      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); group.forEach(g => markMoved(g.dataset.win)); savePos(); keepVisible(); };
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); group.forEach(g => markMoved(g.dataset.win)); pullBack(w, group); savePos(); keepVisible(); reportShape(); };
       addEventListener('pointermove', move); addEventListener('pointerup', up);
     });
     $$('.tbtn', w).forEach(b => b.addEventListener('click', e => {
@@ -1958,7 +2062,7 @@ function showMenuLevel(items, x, y, depth, parentRect) {
   el.className = 'menu';
   el.innerHTML = items.map((it, i) => it === '-' ? '<hr>' :
     `<div class="mi${it.disabled ? ' dis' : ''}${it.sub ? ' has-sub' : ''}" data-i="${i}">` +
-    `<span class="ck">${it.check ? '✓' : ''}</span><span class="lb">${esc(it.label)}</span>` +
+    `<span class="ck">${it.check ? '✓' : ''}</span><span class="lb">${esc(window.I18n?.t(it.label) || it.label)}</span>` +
     `<span class="ky">${esc(it.key || '')}</span><span class="ar">${it.sub ? '▶' : ''}</span></div>`).join('');
   $('#desktop').appendChild(el);
   el.style.display = 'block';
@@ -2131,7 +2235,31 @@ async function isLiked(uris) {
   catch { return null; }
 }
 function goArtist(id) { return openArtistInfo(id); }
+/* Go to album: Spotify asks for the album; My music (local) opens it from its Albums; Navidrome,
+   Plex and YouTube Music open it by the album id their songs carry (YouTube Music: asked for when
+   a song saved before didn't keep it). SoundCloud songs don't say which album they're on, so the
+   menu leaves the item out there; YouTube Music videos aren't on an album, so it's greyed out. */
+function canGoAlbum(t) {
+  if (!t || t.episode) return false;
+  const svc = svcOfRow(t);
+  if (svc === 'lf') return locOn() && !!lfFindAlbum(t);
+  if (svc === 'nd' || svc === 'px') return YT.on && YT.svc === svc && !!t.albumId;
+  if (svc === 'yt') return YT.on && YT.svc === 'ytm' && !!(t.albumId || t.album);
+  return svc === 'sp' && !YT.on;
+}
 function goAlbum(t) {
+  const svc = svcOfRow(t);
+  if (svc === 'lf') return lfGoAlbum(t);
+  if (svc === 'nd' || svc === 'px') {
+    showWin('lib', true);
+    return ytOpenItem({ type: 'album', id: t.albumId, name: t.album || 'Album', artist: t.artist || '', img: t.img, imgLarge: t.imgLarge });
+  }
+  if (svc === 'yt') return act('Go to album', async () => {
+    const id = t.albumId || (await ytCall('song', t.id))?.albumId;
+    if (!id) return showMsg('NO ALBUM FOR THIS SONG', 2000);
+    showWin('lib', true);
+    return ytOpenItem({ type: 'album', id, name: t.album || 'Album', artist: t.artist || '', img: t.img, imgLarge: t.imgLarge });
+  });
   return act('Go to album', async () => {
     let id = t.albumId;
     if (!id) id = (await api('/tracks/' + (t.id || idOf(t.uri)))).album.id;
@@ -2200,7 +2328,8 @@ async function songMenu(e, tracks, src) {
     artists.length > 1
       ? { label: 'Go to artist', key: 'Alt+A', sub: artists.map(a => ({ label: a.name, fn: () => (YT.on ? openWebArtist({ name: a.name }) : goArtist(a.id)) })) }
       : { label: 'Go to artist', key: 'Alt+A', disabled: YT.on ? !artists[0]?.name : !artists[0]?.id, fn: () => (YT.on ? openWebArtist({ name: artists[0].name }) : goArtist(artists[0].id)) },
-    { label: 'Go to album', key: 'A', disabled: !one || one.episode, fn: () => goAlbum(one) },
+    // (marked web in My music, Navidrome, Plex and YouTube Music, which can open albums too)
+    { label: 'Go to album', key: 'A', web: YT.on && ['lf', 'nd', 'px', 'ytm'].includes(YT.svc), disabled: !canGoAlbum(one), fn: () => goAlbum(one) },
     '-',
     // a link to each song's own page, on its own service (Spotify, YouTube Music, SoundCloud)
     { label: 'Share', key: 'S', web: true, disabled: !tracks.length, sub: () => [
@@ -2280,7 +2409,7 @@ function mainMenu(e) {
     ['Open file(s)...', () => typeof lfOpenFiles === 'function' && lfOpenFiles()],
     ['Add folder...', () => typeof lfAddFolder === 'function' && lfAddFolder()],
     // (also the library header's Discord button)
-    ...(!(typeof locOn === 'function' && locOn()) ? [{ label: 'Discord: show what I am listening to', check: !!DCA.on, fn: () => toggleDiscord() }] : []),
+    ...(!(typeof locOn === 'function' && locOn()) ? [{ label: 'Discord: show what I am listening to', check: DCA.on && !dcOff(), disabled: dcOff(), fn: () => toggleDiscord() }] : []),
     '-',
     { label: 'Size', sub: () => {
       const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
@@ -2325,7 +2454,10 @@ function optionsMenu(e) {
 }
 
 function settingsItems() {
+  const languages = window.I18n?.languages || [{ code: 'en', name: 'English' }];
+  const currentLanguageName = languages.find(x => x.code === window.I18n?.language)?.name || 'English';
   return [
+    { label: 'Language: ' + currentLanguageName, sub: async () => { await window.I18n?.ready; return (window.I18n?.languages || [{ code: 'en', name: 'English' }]).map(x => ({ label: x.name, check: window.I18n?.language === x.code, fn: async () => { await window.I18n?.setLanguage(x.code); closeMenus(); showMsg(window.I18n?.t('Language changed to ' + x.name) || ('Language changed to ' + x.name), 1800); } })); } },
     { label: 'Music service: ' + (YT.on ? W().name : 'Spotify'), sub: serviceMenu },
     { label: 'Discord activity...', fn: discordSettings },
     { label: 'Last.fm' + (lfOn() ? ' (scrobbling)' : ''), sub: lastfmItems },
@@ -2349,6 +2481,7 @@ function settingsItems() {
     { label: 'Song popup (cover and name in the screen corner when the song changes)', check: LS.get('songPopup', false), disabled: !window.desktop?.songPopup, fn: () => setSongExtra('songPopup', !LS.get('songPopup', false), LS.get('songPopup', false) ? 'SONG POPUP: OFF' : 'SONG POPUP: ON') },
     { label: 'Resume where you left off (Play picks up the last song at the same second)', check: LS.get('resume', false), fn: () => { const on = !LS.get('resume', false); LS.set('resume', on); if (!on) { LS.del('resumeAt'); S.cue = null; } else resumeTick(true); showMsg(on ? 'RESUME: ON' : 'RESUME: OFF', 2000); } },
     { label: 'Sound output' + (LS.get('audioOut', '') ? ': ' + LS.get('audioOut', '') : ': system default'), disabled: !window.desktop?.audioOut, sub: audioOutItems },
+    { label: 'Startup sound' + (LS.get('startSound', false) && LS.get('startSoundName', '') ? ': ' + LS.get('startSoundName', '') : ': off'), disabled: !window.desktop?.startupSound, sub: startupSoundItems },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
     { label: 'Song covers in the library lists', check: rowArt(), fn: () => setRowArt(!rowArt()) },
     { label: 'Lyrics on the MilkDrop visualizer', check: VL.on, fn: () => setVisLyrics(!VL.on) },
@@ -2366,6 +2499,7 @@ function settingsItems() {
     { label: 'Clear saved playlists and songs (cache)', fn: clearCache },
     '-',
     { label: "What's new in this version", disabled: !APP_VERSION, fn: () => showWhatsNew(true) },
+    UPD_MANAGED ? { label: 'Updates come from the package manager' + (APP_VERSION ? ` (you have ${APP_VERSION})` : ''), disabled: true } :
     { label: 'Check for updates' + (APP_VERSION ? ` (you have ${APP_VERSION})` : ''), disabled: !window.desktop?.checkUpdate, fn: () => { showMsg('CHECKING FOR UPDATES...', 1500); window.desktop.checkUpdate(); } },
   ];
 }
@@ -2436,6 +2570,7 @@ async function boot() {
   renderStatus();
   skinStart();   // the skin you wear (main menu > Skins): before Choose your music, so it wears it too
   songExtrasStart();   // Settings > Song on the taskbar button / Song popup
+  startupSound();      // Settings > Startup sound
   requestAnimationFrame(frame);
   const p = new URLSearchParams(location.search);
   // Spotify or YouTube Music (coming back from Spotify's login page: Spotify, of course)
@@ -2554,8 +2689,8 @@ function lyrLookup(t, info) {
     }
     // a song from your own files: its own lyrics (.lrc next to it, or in its tags) first
     const loc = svcOfRow(t) === 'lf' && typeof lfLyrics === 'function' ? await lfLyrics(t) : null;
-    // (a Navidrome song: the server's own timed lyrics first)
-    const j = loc || await withNdLyrics(t, () => (smart ? smartLyrics(t, info) : YT.on && !(typeof locOn === 'function' && locOn()) ? ytLyrics(t, info) : fetchLyrics(info)));
+    // (a Navidrome or Plex song: the server's own timed lyrics first)
+    const j = loc || await withNdLyrics(t, () => withPxLyrics(t, () => (smart ? smartLyrics(t, info) : YT.on && !(typeof locOn === 'function' && locOn()) ? ytLyrics(t, info) : fetchLyrics(info))));
     // (Smart lyrics switched while this ran: its answer is for the other setting, not kept)
     if (smart === lyrSmartOn()) LYR.cache.set(key, j);
     return j;
@@ -2584,10 +2719,11 @@ async function lyricsForCurrent() {
   lyrUseOffset(key, j, info);
   // where these lyrics came from (YouTube Music mode tries lyrics timed to the exact song first)
   const smart = j?.smart ? ' (smart)' : '';
-  $('.lyr-src').textContent = j?.limusic ? 'lyrics: synced to this song' + smart : j?.picked ? 'lyrics: lrclib.net (your pick)' : j?.source === 'netease' ? 'lyrics: netease' + smart : j?.source === 'navidrome' ? 'lyrics: your server' : j ? 'lyrics: lrclib.net' + smart : 'lyrics: none found';
+  $('.lyr-src').textContent = j?.limusic ? 'lyrics: synced to this song' + smart : j?.picked ? 'lyrics: lrclib.net (your pick)' : j?.source === 'netease' ? 'lyrics: netease' + smart : j?.source === 'navidrome' || j?.source === 'plex' ? 'lyrics: your server' : j ? 'lyrics: lrclib.net' + smart : 'lyrics: none found';
   $('.lyr-src').title = j?.limusic ? 'Lyrics timed to this exact song on YouTube Music'
     : j?.picked ? 'From LRCLIB (lrclib.net), picked by you with Search'
     : j?.source === 'navidrome' ? 'From your Navidrome server (lyrics in the song file or an .lrc file next to it)'
+    : j?.source === 'plex' ? 'From your Plex server (lyrics stream)'
     : j?.smart ? `From ${j.smart.src || 'LRCLIB'}: "${j.trackName}" by ${j.artistName}, the best of ${j.smart.n} results (LRCLIB + NetEase) for ${j.smart.as}` : j ? 'From LRCLIB (lrclib.net)' : 'No lyrics were found for this song';
   if (!j) { box.innerHTML = '<div class="lyr-msg">No lyrics found for this song.<br>Press <b>Search</b> below to look for them yourself.</div>'; return; }
   if (j.instrumental) { box.innerHTML = '<div class="lyr-msg">♪ Instrumental ♪</div>'; return; }
@@ -3364,6 +3500,13 @@ function applyNpMode() {
   b.classList.toggle('show-video', NP.video);
   if (LYR.lines) { padLyrics(); LYR.cur = -2; }
 }
+/* a cover that doesn't load (radio stations' logos often don't) is left out, instead of showing the
+   browser's broken picture */
+document.addEventListener('error', e => {
+  const img = e.target; if (!(img instanceof HTMLImageElement)) return;
+  if (img.id === 'np-img') { img.dataset.bad = img.getAttribute('src') || ''; renderNowInfo(); }
+  else if (img.closest('.art, .upn-row') || img.classList.contains('rowart')) img.style.visibility = 'hidden';
+}, true);
 function renderNowInfo() {
   const t = S.track;
   $('#np-title').textContent = t ? t.name : 'Nothing playing';
@@ -3375,7 +3518,7 @@ function renderNowInfo() {
   const score = i => i.width || i.height || ({ LARGE: 640, UNKNOWN: 300, SMALL: 64 }[i.size] ?? 0);
   const url = imgs.reduce((m, i) => (!m || score(i) > score(m) ? i : m), null)?.url;
   const img = $('#np-img');
-  if (url) { if (img.getAttribute('src') !== url) img.src = url; img.style.display = ''; $('#np-art').classList.remove('empty'); }
+  if (url && img.dataset.bad !== url) { if (img.getAttribute('src') !== url) img.src = url; img.style.display = ''; $('#np-art').classList.remove('empty'); }
   else { img.removeAttribute('src'); img.style.display = 'none'; $('#np-art').classList.add('empty'); }
   $('#np-art').title = t?.album?.name || '';
 }
@@ -3839,6 +3982,7 @@ function rectOf(el) { return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWi
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const inside = (a, d) => a.x >= d.x && a.y >= d.y && a.x + a.w <= d.x + d.w && a.y + a.h <= d.y + d.h;
 function fitOnScreen(el) {
+  if (titleOnScreen(el)) return;   // left hanging over an edge on purpose: it opens there again
   const d = displayOf(el) || primaryDisplay();
   const r = rectOf(el);
   const x = Math.min(Math.max(r.x, d.x), Math.max(d.x, d.x + d.w - r.w));
@@ -3885,8 +4029,9 @@ const PXF = (() => {
     '-': '...|...|###|...|...', '+': '...|.#.|###|.#.|...', '=': '...|###|...|###|...', '_': '...|...|...|...|###',
     '/': '..#|..#|.#.|#..|#..', '\\': '#..|#..|.#.|..#|..#', '(': '.#|#.|#.|#.|.#', ')': '#.|.#|.#|.#|#.',
     '[': '##|#.|#.|#.|##', ']': '##|.#|.#|.#|##', '*': '...|#.#|.#.|#.#|...', "'": '#|#|.|.|.', '"': '#.#|#.#|...|...|...',
-    '!': '#|#|#|.|#', '?': '##.|..#|.#.|...|.#.', '&': '.#.|#.#|.#.|#.#|.##', '%': '#.#|..#|.#.|#..|#.#',
+    '\u2013': '...|...|###|...|...', '\u2026': '.....|.....|.....|.....|#.#.#', '!': '#|#|#|.|#', '?': '##.|..#|.#.|...|.#.', '&': '.#.|#.#|.#.|#.#|.##', '%': '#.#|..#|.#.|#..|#.#',
     '#': '#.#|###|#.#|###|#.#', '<': '..#|.#.|#..|.#.|..#', '>': '#..|.#.|..#|.#.|#..', '@': '###|#.#|#.#|#..|.##',
+    'Å': '.#.|...|###|#.#|###', 'Ä': '#.#|...|###|#.#|###', 'Ö': '#.#|...|###|#.#|###', 'É': '..#|##.|#..|##.|###',
     '~': '....|.#.#|#.#.|....|....', '|': '#|#|#|#|#', '$': '.##|##.|.#.|.##|##.',
   };
   const out = {};
@@ -3921,7 +4066,7 @@ function setPx(el, text, bold = el?.dataset?.pxBold === '1') {
 }
 /* Static labels marked data-px in the page. */
 function setupPixelText() {
-  $$('[data-px]').forEach(el => setPx(el, el.dataset.px || el.textContent));
+  $$('[data-px]').forEach(el => setPx(el, tr(el.dataset.px || el.textContent)));
 }
 
 /* ------------------------------------------------------------------ resizable windows, columns, sidebar
@@ -3937,6 +4082,7 @@ function applySizes() {
   }
   if (sz.pl) { $('#w-pl .zoom').style.width = sz.pl[0] + 'px'; $('#pllist').style.height = sz.pl[1] + 'px'; }
   if (sz.qu) { $('#w-qu .zoom').style.width = sz.qu[0] + 'px'; $('#qu-list').style.height = sz.qu[1] + 'px'; }
+  if (sz.eq) { $('#w-eq .zoom').style.width = sz.eq[0] + 'px'; $('#upn-list').style.height = sz.eq[1] + 'px'; }
   if (sz.vz) { $('#w-vz .zoom').style.width = sz.vz[0] + 'px'; $('#vz-cv').style.height = sz.vz[1] + 'px'; }
   const tw = LS.get('treeW'); if (tw) $('.treecol').style.width = tw + 'px';
 }
@@ -3953,6 +4099,23 @@ function dragResize(handle, onMove, onDone) {
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up);
   });
 }
+/* Snap a dragged resize edge to the edges of the other windows (and the monitor edges),
+   with the same 10px magnetism dragging a window already has, so bottoms and sides line
+   up exactly instead of a few pixels off. w/h are the proposed outer size of el; only the
+   edges being dragged (dir) snap. Returns the adjusted [w, h]. */
+function snapResize(el, w, h, dir, minW, minH) {
+  const SN = 10, x = el.offsetLeft, y = el.offsetTop;
+  const others = $$('.win').filter(o => o !== el && !o.classList.contains('hidden'));
+  if (dir.includes('r')) {
+    const cands = [...others.flatMap(o => [o.offsetLeft, o.offsetLeft + o.offsetWidth]), ...displays().map(d => d.x + d.w)];
+    for (const c of cands) if (Math.abs(x + w - c) < SN && c - x >= minW) { w = c - x; break; }
+  }
+  if (dir.includes('b')) {
+    const cands = [...others.flatMap(o => [o.offsetTop, o.offsetTop + o.offsetHeight]), ...displays().map(d => d.y + d.h)];
+    for (const c of cands) if (Math.abs(y + h - c) < SN && c - y >= minH) { h = c - y; break; }
+  }
+  return [w, h];
+}
 function setupResizing() {
   for (const [k, [minW, minH]] of Object.entries(RESIZABLE)) {
     const el = winEl(k);
@@ -3961,24 +4124,34 @@ function setupResizing() {
       h.className = 'rz rz-' + dir; el.appendChild(h);
       let w0, h0;
       const mv = (dx, dy) => {
-        if (dir.includes('r')) el.style.width = Math.max(minW, w0 + dx) + 'px';
-        if (dir.includes('b')) el.style.height = Math.max(minH, h0 + dy) + 'px';
+        const [w, h] = snapResize(el, Math.max(minW, w0 + dx), Math.max(minH, h0 + dy), dir, minW, minH);
+        if (dir.includes('r')) el.style.width = w + 'px';
+        if (dir.includes('b')) el.style.height = h + 'px';
         if (k === 'lyr' && LYR.lines) padLyrics();
       };
       mv.start = () => { w0 = el.offsetWidth; h0 = el.offsetHeight; };
       dragResize(h, mv, () => { saveSize(k, el.offsetWidth, el.offsetHeight); if (k === 'lyr') LYR.cur = -2; });
     }
   }
+  // the classic grips size in drawn pixels (the window is zoomed); convert to the outer
+  // size, snap that, and convert back, so their edges magnetise like the other windows'
+  const snapGrip = (el, w, h, w0, h0, ow0, oh0, k, minW, minH) => {
+    const [ow, oh] = snapResize(el, ow0 + (w - w0) * k, oh0 + (h - h0) * k, 'rb',
+      ow0 + (minW - w0) * k, oh0 + (minH - h0) * k);
+    return [Math.round(w0 + (ow - ow0) / k), Math.round(h0 + (oh - oh0) / k)];
+  };
   // playlist: classic grip in the bottom-right corner; sizes in drawn pixels (the window is zoomed)
   const z = $('#w-pl .zoom'), list = $('#pllist');
   const grip = document.createElement('div'); grip.className = 'plgrip'; grip.title = 'Drag to resize'; z.appendChild(grip);
-  let pw0, ph0;
+  let pw0, ph0, pow0, poh0;
   const pmv = (dx, dy) => {
     const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
-    z.style.width = Math.max(275, Math.round(pw0 + dx / k)) + 'px';
-    list.style.height = Math.max(58, Math.round(ph0 + dy / k)) + 'px';
+    const [w, h] = snapGrip(winEl('pl'), Math.max(275, pw0 + dx / k), Math.max(58, ph0 + dy / k),
+      pw0, ph0, pow0, poh0, k, 275, 58);
+    z.style.width = w + 'px';
+    list.style.height = h + 'px';
   };
-  pmv.start = () => { pw0 = z.offsetWidth; ph0 = list.offsetHeight; };
+  pmv.start = () => { pw0 = z.offsetWidth; ph0 = list.offsetHeight; pow0 = winEl('pl').offsetWidth; poh0 = winEl('pl').offsetHeight; };
   dragResize(grip, pmv, () => saveSize('pl', z.offsetWidth, list.offsetHeight));
   // the player: the same grip in its corner scales Soranix (like Size in the menu, but any size):
   // every window grows with it and keeps its place next to the player, so docked windows stay
@@ -4011,32 +4184,36 @@ function setupResizing() {
     LS.set('zoom', z); zb = null;
     if (![1, 2, 3].some(k => Math.abs(z - crispZoom(k)) < 0.01)) LS.set('zoomCustom', z);   // (Size > Custom in the menu)
     keepVisible(); updateClutter(); reportPlayer();
-    showMsg(near ? 'SIZE: ' + ({ 1: 'NORMAL', 2: 'MEDIUM', 3: 'LARGE', 4: '4X', 5: '5X' })[Math.round(near * (window.devicePixelRatio || 1))] : 'SIZE: CUSTOM ' + zoomPct(z) + '%', 1200);
+    showMsg(near ? 'SIZE: ' + ({ 1: 'NORMAL', 2: 'MEDIUM', 3: 'LARGE', 4: '4X', 5: '5X' })[Math.round(near * (window.devicePixelRatio || 1) / pxUnit())] : 'SIZE: CUSTOM ' + zoomPct(z) + '%', 1200);
   });
-  // queue: same classic grip
-  {
-    const qz = $('#w-qu .zoom'), ql = $('#qu-list');
+  // queue and Up Next: same classic grip
+  for (const [win, sel] of [['qu', '#qu-list'], ['eq', '#upn-list']]) {
+    const qz = $(`#w-${win} .zoom`), ql = $(sel);
     const qg = document.createElement('div'); qg.className = 'plgrip'; qg.title = 'Drag to resize'; qz.appendChild(qg);
-    let qw0, qh0;
+    let qw0, qh0, qow0, qoh0;
     const qmv = (dx, dy) => {
       const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
-      qz.style.width = Math.max(275, Math.round(qw0 + dx / k)) + 'px';
-      ql.style.height = Math.max(33, Math.round(qh0 + dy / k)) + 'px';
+      const [w, h] = snapGrip(winEl(win), Math.max(275, qw0 + dx / k), Math.max(33, qh0 + dy / k),
+        qw0, qh0, qow0, qoh0, k, 275, 33);
+      qz.style.width = w + 'px';
+      ql.style.height = h + 'px';
     };
-    qmv.start = () => { qw0 = qz.offsetWidth; qh0 = ql.offsetHeight; };
-    dragResize(qg, qmv, () => saveSize('qu', qz.offsetWidth, ql.offsetHeight));
+    qmv.start = () => { qw0 = qz.offsetWidth; qh0 = ql.offsetHeight; qow0 = winEl(win).offsetWidth; qoh0 = winEl(win).offsetHeight; };
+    dragResize(qg, qmv, () => saveSize(win, qz.offsetWidth, ql.offsetHeight));
   }
   // Visualizer: same grip, any size
   {
     const vz = $('#w-vz .zoom'), vc = $('#vz-cv');
     const vg = document.createElement('div'); vg.className = 'plgrip'; vg.title = 'Drag to resize'; vz.appendChild(vg);
-    let vw0, vh0;
+    let vw0, vh0, vow0, voh0;
     const vmv = (dx, dy) => {
       const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
-      vz.style.width = Math.max(200, Math.round(vw0 + dx / k)) + 'px';
-      vc.style.height = Math.max(40, Math.round(vh0 + dy / k)) + 'px';
+      const [w, h] = snapGrip(winEl('vz'), Math.max(200, vw0 + dx / k), Math.max(40, vh0 + dy / k),
+        vw0, vh0, vow0, voh0, k, 200, 40);
+      vz.style.width = w + 'px';
+      vc.style.height = h + 'px';
     };
-    vmv.start = () => { vw0 = vz.offsetWidth; vh0 = vc.offsetHeight; };
+    vmv.start = () => { vw0 = vz.offsetWidth; vh0 = vc.offsetHeight; vow0 = winEl('vz').offsetWidth; voh0 = winEl('vz').offsetHeight; };
     dragResize(vg, vmv, () => saveSize('vz', vz.offsetWidth, vc.offsetHeight));
   }
   // library sidebar divider
@@ -4052,6 +4229,7 @@ function resetWindows() {
   for (const k of Object.keys(RESIZABLE)) { winEl(k).style.width = ''; winEl(k).style.height = ''; }
   $('#w-pl .zoom').style.width = ''; $('#pllist').style.height = '';
   $('#w-qu .zoom').style.width = ''; $('#qu-list').style.height = '';
+  $('#w-eq .zoom').style.width = ''; $('#upn-list').style.height = '';
   layoutDefault();
   if (isShown('lyr')) placeLyrics();
   if (isShown('art')) placeArtistWin();
@@ -4220,7 +4398,7 @@ async function showAbout(tab = 'about') {
   const d = (isShown('main') && displayOf(winEl('main'))) || primaryDisplay();
   Object.assign(back.style, { inset: 'auto', left: d.x + 'px', top: d.y + 'px', width: d.w + 'px', height: d.h + 'px' });
   const vers = typeof VERSIONS !== 'undefined' ? VERSIONS : [];
-  const day = s => new Date(s + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const day = s => new Date(s + 'T12:00:00').toLocaleDateString(window.I18n?.language || navigator.language || 'en', { month: 'short', day: 'numeric', year: 'numeric' });
   const textBox = t => t.split('\n').map(l => /^[A-Z][A-Z ]+$/.test(l) ? `<h4>${esc(l)}</h4>` : l ? `<p>${esc(l)}</p>` : '').join('');
   back.innerHTML =
     `<div class="win dlg wide active about-dlg" role="dialog" aria-label="About Soranix">` +
@@ -4338,10 +4516,9 @@ function audioLive() {
 function drawRealVis(c, W, H) {
   if (S.visMode === 2) return;
   if (S.visMode === 1) {
-    c.fillStyle = '#00e000';
     for (let x = 0; x < W; x++) {
-      const v = (AUD.time[Math.floor(x / W * AUD.time.length)] - 128) / 128;
-      c.fillRect(x, Math.round(H / 2 + v * (H / 2 - 1)), 1, 1);
+      const v = (AUD.time[Math.floor(x / W * AUD.time.length)] - 128) / 128, y = Math.round(H / 2 + v * (H / 2 - 1));
+      c.fillStyle = visOscColor(y, H); c.fillRect(x, y, 1, 1);
     }
     return;
   }
@@ -5190,17 +5367,17 @@ function renderUpNext() {
   if (!S.me && !YT.on) { upnStopAnim(); box.innerHTML = (LS.get('token') || LS.get('spFree', false)) ? '' : '<div class="upn-empty">Connect Spotify to see what plays next.</div>'; setPx($('#upn-count'), ''); return; }
   if (!UPN.items.length && (UPN.loading || RADIO.busy)) {
     box.innerHTML = '<div class="upn-empty upn-loading">Loading.</div>';
-    setPx($('#upn-count'), 'LOADING');
+    setPx($('#upn-count'), tr('LOADING'));
     upnStartAnim();
     return;
   }
   upnStopAnim();
-  if (!UPN.items.length) { box.innerHTML = '<div class="upn-empty">Nothing coming up yet.<br>Play something, or right-click a song &gt; Add to queue.</div>'; setPx($('#upn-count'), '0 NEXT'); return; }
+  if (!UPN.items.length) { box.innerHTML = '<div class="upn-empty">Nothing coming up yet.<br>Play something, or right-click a song &gt; Add to queue.</div>'; setPx($('#upn-count'), tr('0 NEXT')); return; }
   box.innerHTML = UPN.items.map((t, i) =>
     `<div class="upn-row" draggable="true" data-i="${i}" title="${esc(t.artist)} - ${esc(t.name)}">` +
     (t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : '<span class="upn-noimg">\u266A</span>') +
-    `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmt(t.dur)}</span></div>`).join('');
-  setPx($('#upn-count'), `${UPN.items.length} NEXT`);
+    `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmtLen(t.dur, t.uri)}</span></div>`).join('');
+  setPx($('#upn-count'), tr(`${UPN.items.length} NEXT`));
 }
 /* Jump to a queued song: if it's in the Soranix playlist, play it from there (keeps the
    order); otherwise skip forward to it. */
@@ -5268,8 +5445,8 @@ function renderQueue() {
   box.innerHTML = QU.items.map((t, i) =>
     `<div class="upn-row" draggable="true" data-i="${i}" title="${esc(t.artist)} - ${esc(t.name)}">` +
     (t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : '<span class="upn-noimg">\u266A</span>') +
-    `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmt(t.dur)}</span></div>`).join('');
-  setPx($('#qu-count'), `${QU.items.length} QUEUED ${fmt(total)}`);
+    `<span class="t">${i + 1}. ${esc(t.artist)} - ${esc(t.name)}</span><span class="d">${fmtLen(t.dur, t.uri)}</span></div>`).join('');
+  setPx($('#qu-count'), `${tr(`${QU.items.length} QUEUED`)} ${fmt(total)}`);
 }
 /* Jump to a queued song: skip forward through Spotify's queue until it plays. */
 async function jumpQueue(i) {
@@ -5614,7 +5791,7 @@ const vzRandom = () => { let k; do k = Math.floor(Math.random() * VZ_STYLES.leng
 function vzSet(k) {
   VZ.style = (k + VZ_STYLES.length) % VZ_STYLES.length; LS.set('vzStyle', VZ.style);
   VZ.bars = []; VZ.peaks = []; VZ.key = ''; VZ.fx = {};
-  setPx($('#vz-name'), VZ_STYLES[VZ.style][1].toUpperCase());
+  setPx($('#vz-name'), tr(VZ_STYLES[VZ.style][1].toUpperCase()));
 }
 function toggleVizWin(on = !isShown('vz')) {
   showWin('vz', on);
@@ -5623,7 +5800,7 @@ function toggleVizWin(on = !isShown('vz')) {
   if (!wasMoved('vz')) placeFree(w); else fitOnScreen(w);
 }
 function setupVisualizer() {
-  setPx($('#vz-name'), VZ_STYLES[VZ.style][1].toUpperCase());
+  setPx($('#vz-name'), tr(VZ_STYLES[VZ.style][1].toUpperCase()));
   $('#vz-prev').onclick = () => vzSet(VZ.style - 1);
   $('#vz-next').onclick = () => vzSet(VZ.style + 1);
   $('#vz-rand').onclick = () => vzSet(vzRandom());
@@ -5761,7 +5938,8 @@ function setupEq() {
     const s = document.createElement('div'); s.className = 'vs' + (i < 0 ? ' pre' : ''); s.dataset.i = i; s.style.left = x + 'px';
     s.innerHTML = '<div class="vthumb"></div>'; body.appendChild(s);
     const l = document.createElement('span'); l.className = 'eqlbl' + (i < 0 ? ' pre' : ''); l.style.left = x + 'px'; body.appendChild(l);
-    setPx(l, i < 0 ? 'PREAMP' : EQ_LBL[i]);
+    if (i < 0) l.dataset.px = 'PREAMP';
+    setPx(l, i < 0 ? tr('PREAMP') : EQ_LBL[i]);
     const set = v => { v = Math.max(-12, Math.min(12, Math.round(v * 10) / 10)); if (i < 0) EQS.pre = v; else EQS.bands[i] = v; eqChanged(); };
     s.addEventListener('pointerdown', e => {
       e.preventDefault(); s.setPointerCapture(e.pointerId);
@@ -5799,7 +5977,9 @@ const DCA = { on: LS.get('discord', false), last: '', sentAt: 0, warned: '', cle
 const DC_LOGO = 'https://raw.githubusercontent.com/mixooo/Soranix/main/icons/';
 const DC_LOGOS = { spotify: DC_LOGO + 'discord-spotify.png', ytm: DC_LOGO + 'discord-ytm.png', sc: DC_LOGO + 'discord-sc.png' };
 const dcSvc = () => (YT.on ? YT.svc : 'spotify');
-const dcAppId = () => String(LS.get('discordApps', {})[dcSvc()] || '').trim();
+// Spotify Free: no Discord activity (its button is off); the setting is kept for Premium and the other services
+const dcOff = () => typeof spfOn === 'function' && spfOn();
+const dcAppId = () => (dcOff() ? '' : String(LS.get('discordApps', {})[dcSvc()] || '').trim());
 function dcActivity() {
   const t = S.track;
   if (!t || S.paused || S.stopped) return null;
@@ -5837,6 +6017,7 @@ async function dcUpdate(force = false) {
 setInterval(() => dcUpdate(false), 2000);
 function toggleDiscord() {
   if (!window.desktop?.discord) return showMsg('DISCORD ACTIVITY NEEDS THE DESKTOP APP', 2500);
+  if (dcOff()) return showMsg('DISCORD ACTIVITY IS NOT AVAILABLE WITH SPOTIFY FREE', 3000);
   if (!DCA.on && !dcAppId()) { showMsg(`ADD THE DISCORD APP ID FOR ${SVC_NAME[dcSvc()].toUpperCase()} FIRST`, 3000); return discordSettings(); }
   DCA.on = !DCA.on; LS.set('discord', DCA.on);
   $('#tog-dc')?.classList.toggle('on', DCA.on);
@@ -6081,8 +6262,9 @@ function setupMini() {
 }
 function drawMini(now) {
   const has = !!S.track && !S.stopped;
-  const ms = S.remaining ? S.dur - curPos() : curPos();
-  const t = has ? (S.remaining ? '-' : '') + fmt(Math.max(0, ms)) : '';
+  const left = S.remaining && S.dur > 0;   // (time left: only for something with a length)
+  const ms = left ? S.dur - curPos() : curPos();
+  const t = has ? (left ? '-' : '') + fmt(Math.max(0, ms)) : '';
   if (MINI.timeKey !== t) { MINI.timeKey = t; setPx($('#mini-time'), t); }
   $('#mini-time').style.visibility = has && S.paused && Math.floor(now / 500) % 2 ? 'hidden' : '';
   const box = $('#mini-marq'), span = $('#mini-text');
@@ -6246,7 +6428,7 @@ async function showSongInfo() {
   }
   const al = d?.album || {};
   const date = al.release_date || '';
-  const nice = date.length === 10 ? new Date(date + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : date;
+  const nice = date.length === 10 ? new Date(date + 'T00:00:00').toLocaleDateString(window.I18n?.language || navigator.language || 'en', { year: 'numeric', month: 'long', day: 'numeric' }) : date;
   const kind = { album: 'Album', single: 'Single', compilation: 'Compilation' }[al.album_type] || '';
   const lines = [
     t.name,
@@ -6882,7 +7064,7 @@ function osMedia(changed) {
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession, t = S.track;
   if (!t) { if (OSM.key) { OSM.key = ''; ms.metadata = null; ms.playbackState = 'none'; OSM.el?.pause(); } return; }
-  const key = t.uri;
+  const key = t.uri + '|' + t.name;   // (a radio station's song on air changes under the same uri)
   if (changed || key !== OSM.key) {
     OSM.key = key;
     ms.metadata = new MediaMetadata({
@@ -6922,12 +7104,15 @@ setupOsMedia();
    Soranix checks GitHub for a newer release twice a day and asks before installing it. "Later"
    hides that version for a day; Settings > Check for updates asks right away. */
 let APP_VERSION = '';
+// a Linux distribution's package: its package manager updates Soranix
+let UPD_MANAGED = false;
+window.desktop?.updateManaged?.().then(v => { UPD_MANAGED = !!v; }).catch(() => {});
 /* While an update downloads, the player's display takes turns: 5 seconds of the download's
    progress, 5 seconds of the song, and so on, so it's clear the update is on its way. */
 const UPDL = { on: false, version: '', pct: 0, t0: 0 };
 function updateBanner(now) {
   if (!UPDL.on || Math.floor((now - UPDL.t0) / 5000) % 2) return null;
-  return `DOWNLOADING UPDATE${UPDL.version ? ' ' + UPDL.version : ''}: ${UPDL.pct}%`;
+  return tr(`DOWNLOADING UPDATE${UPDL.version ? ' ' + UPDL.version : ''}: ${UPDL.pct}%`);
 }
 window.desktop?.appVersion?.().then(v => { APP_VERSION = v || ''; setTimeout(whatsNewAfterUpdate, 2500); });
 // an update downloading while the player restarted (a switch to YouTube Music / SoundCloud and back):
@@ -6980,6 +7165,15 @@ window.desktop?.onUpdate?.(async m => {
     // (Later quiets the twice-a-day check for a day; at every launch it's asked again)
     if (!m.manual && !m.launch && later?.version === m.version && Date.now() - later.at < DAY) return;
     const notes = plainNotes(m.notes);
+    if (m.fork) {   // (this fork never installs the original's releases: it reminds you to merge them)
+      await winAlert(
+        `O Soranix original (mixooo/Soranix) lançou a versão ${m.version} (você tem ${m.current}).\n\n` +
+        (notes ? `Novidades:\n${notes}\n\n` : '') +
+        'Esta cópia é o seu fork, então ela não instala a versão do original (você perderia suas mudanças). ' +
+        'Faça o merge do original no seu fork e gere um novo .msi.',
+        { title: 'NOVIDADES NO ORIGINAL: FAZER MERGE', wide: true });
+      return LS.set('updLater', { version: m.version, at: Date.now() });
+    }
     const yes = await winConfirm(
       `Soranix ${m.version} is available (you have ${m.current}).\n\n` +
       (notes ? `What's new:\n${notes}\n\n` : '') +
@@ -7155,6 +7349,51 @@ function resumeCuePlay() {
 
 /* Settings > Sound output: which speakers or headphones Soranix plays to. Kept by name: each
    frame that plays (Spotify's player, YouTube Music, this page) finds that device itself. */
+/* Settings > Startup sound: a sound file of your own (none comes with Soranix), played once when
+   Soranix starts, at the player's volume and on Settings > Sound output. Not when the player
+   restarts to switch services (sessionStorage lasts through those reloads, not a new start). */
+async function startupSound(test = false) {
+  if (!window.desktop?.startupSound) return;
+  if (!test) {
+    if (!LS.get('startSound', false) || sessionStorage.getItem('sxStartSound')) return;
+    sessionStorage.setItem('sxStartSound', '1');
+  }
+  const s = await window.desktop.startupSound('get').catch(() => null);
+  if (!s?.data) { if (test) showMsg('NO STARTUP SOUND PICKED YET', 2000); return; }
+  const url = URL.createObjectURL(new Blob([s.data], { type: s.mime }));
+  const a = new Audio(url);
+  a.volume = Math.max(0, Math.min(1, (Number(S.vol) || 0) / 100));
+  const out = LS.get('audioOut', '');
+  if (out && a.setSinkId) {
+    try { const d = (await navigator.mediaDevices.enumerateDevices()).find(x => x.kind === 'audiooutput' && x.label === out); if (d) await a.setSinkId(d.deviceId); } catch {}
+  }
+  a.onended = a.onerror = () => URL.revokeObjectURL(url);
+  a.play().catch(() => {});
+}
+function startupSoundItems() {
+  const on = LS.get('startSound', false), name = LS.get('startSoundName', '');
+  const pick = async () => {
+    let r;
+    try { r = await window.desktop.startupSound('pick'); }
+    catch (e) { return showMsg('STARTUP SOUND: ' + String(e.message).replace(/^Error invoking remote method '[\w-]+': (Error: )?/, '').toUpperCase(), 4000); }
+    if (!r) return;
+    LS.set('startSoundName', r.name); LS.set('startSound', true);
+    showMsg('STARTUP SOUND: ' + r.name.toUpperCase(), 2500);
+    startupSound(true);
+  };
+  return [
+    { label: 'Off', check: !on || !name, fn: () => { LS.set('startSound', false); showMsg('STARTUP SOUND OFF', 2000); } },
+    { label: name ? 'On: ' + name : 'On (pick a sound file first)', check: on && !!name, disabled: !name, fn: () => { LS.set('startSound', true); showMsg('STARTUP SOUND ON', 2000); } },
+    '-',
+    { label: 'Pick a sound file...', fn: pick },
+    { label: 'Listen to it', disabled: !name, fn: () => startupSound(true) },
+    { label: 'Remove the sound file', disabled: !name, fn: async () => {
+      await window.desktop.startupSound('clear').catch(() => {});
+      LS.del('startSoundName'); LS.set('startSound', false);
+      showMsg('STARTUP SOUND REMOVED', 2000);
+    } },
+  ];
+}
 async function audioOutItems() {
   let outs = [];
   try { outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.label && !/^(default|communications)$/.test(d.deviceId)); } catch {}
@@ -7176,4 +7415,5 @@ function openSettingsMenu() {
 }
 
 /* start after every section above is defined (keep this the last line) */
-boot();
+if (window.I18n?.ready) window.I18n.ready.then(boot);
+else boot();

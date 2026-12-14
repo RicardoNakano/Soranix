@@ -137,8 +137,14 @@
     for (const el of EQ.media) if (el.setSinkId && !EQ.wired.has(el) && el.sinkId !== id) await el.setSinkId(id).catch(e => console.warn('[sink]', e.message));
     if (EQ.ctx?.setSinkId && EQ.ctx.sinkId !== id) await EQ.ctx.setSinkId(id).catch(e => console.warn('[sink]', e.message));
   }
-  EQ.setSink = name => { EQ.sink = String(name || ''); applySink(); return true; };
-  try { navigator.mediaDevices.addEventListener('devicechange', () => { if (EQ.sink) applySink(); }); } catch {}
+  // (only while an output is picked: listening makes Chromium watch the cameras too, in a process
+  //  of its own that takes about 30 MB)
+  const onDevices = () => { if (EQ.sink) applySink(); };
+  EQ.setSink = name => {
+    EQ.sink = String(name || '');
+    try { navigator.mediaDevices[EQ.sink ? 'addEventListener' : 'removeEventListener']('devicechange', onDevices); } catch {}
+    applySink(); return true;
+  };
   EQ.set = s => { EQ.want = { on: !!s.on, pre: +s.pre || 0, bands: (s.bands || []).slice(0, 10).map(x => +x || 0) }; apply(); return true; };
   // the player's media elements: caught when the player uses them (they're never on the page)
   const catchEl = el => { if (el instanceof HTMLMediaElement && !EQ.media.has(el)) { EQ.media.add(el); if (EQ.want.on || EQ.mix) apply(); if (EQ.sink) applySink(); } };

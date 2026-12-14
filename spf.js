@@ -338,7 +338,8 @@ async function spfApi(path, { method = 'GET', body, bulk = false, cache = 0 } = 
     let out = null;
     try { out = await spwWeb('GET', p + u.search); } catch {}
     if (!out) {
-      const d = (await spq('libraryV3', spfLibraryVars(['Playlists'], off, lim)))?.me?.libraryV3;
+      // (folders opened up: playlists inside your Spotify folders are listed too, the folders themselves not)
+      const d = (await spq('libraryV3', { ...spfLibraryVars(['Playlists'], off, lim), flatten: true, includeFoldersWhenFlattening: false }))?.me?.libraryV3;
       if (d?.items) {
         const items = d.items.map(spfMapLibraryPlaylist).filter(Boolean);
         out = pfPage(u, items, d.totalCount ?? items.length, off, lim);
