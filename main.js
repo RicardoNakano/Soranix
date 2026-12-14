@@ -77,6 +77,10 @@ const PUBLIC = new Set(['index.html', 'i18n.js', 'locales/languages.json', 'app.
 const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel) || /^locales\/[a-z]{2,3}(?:-[a-z0-9]{2,8})*\.json$/i.test(rel);
 // where updates come from (GitHub releases of this repository, nothing else)
 const REPO = 'mixooo/Soranix';
+// This copy is a fork (RicardoNakano/Soranix): it still checks the original's releases, but never
+// installs one (that would replace the fork's own changes). It only says a newer one is out, so it
+// can be merged into the fork and built into a new MSI first.
+const FORK = true;
 const fromRepo = u => typeof u === 'string' && u.startsWith(`https://github.com/${REPO}/releases/download/`);
 const isNewer = (a, b) => {
   const p = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
@@ -2846,13 +2850,14 @@ app.whenReady().then(async () => {
         return;
       }
       UPD.latest = { version, name: msi.name, size: msi.size, msiUrl: msi.browser_download_url, sumUrl: sum.browser_download_url, sha: PORTED ? msi.digest.slice(7) : '' };
-      say({ state: 'available', manual, launch, version, current: app.getVersion(), sizeMB: Math.round(msi.size / 1048576), notes: String(rel.body || '') });
+      say({ state: 'available', fork: FORK, manual, launch, version, current: app.getVersion(), sizeMB: Math.round(msi.size / 1048576), notes: String(rel.body || '') });
     } catch (e) {
       console.log('[update] check failed:', e.message);
       if (manual) say({ state: 'error', message: e.message });
     }
   }
   async function installUpdate() {
+    if (FORK) return;   // (a fork: merge the original's release first, never install it over the fork)
     const u = UPD.latest; if (!u || UPD.busy) return;
     if (IS_PORTABLE) {
       openLink(`https://github.com/${REPO}/releases/latest`);

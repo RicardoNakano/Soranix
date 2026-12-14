@@ -7165,6 +7165,15 @@ window.desktop?.onUpdate?.(async m => {
     // (Later quiets the twice-a-day check for a day; at every launch it's asked again)
     if (!m.manual && !m.launch && later?.version === m.version && Date.now() - later.at < DAY) return;
     const notes = plainNotes(m.notes);
+    if (m.fork) {   // (this fork never installs the original's releases: it reminds you to merge them)
+      await winAlert(
+        `O Soranix original (mixooo/Soranix) lançou a versão ${m.version} (você tem ${m.current}).\n\n` +
+        (notes ? `Novidades:\n${notes}\n\n` : '') +
+        'Esta cópia é o seu fork, então ela não instala a versão do original (você perderia suas mudanças). ' +
+        'Faça o merge do original no seu fork e gere um novo .msi.',
+        { title: 'NOVIDADES NO ORIGINAL: FAZER MERGE', wide: true });
+      return LS.set('updLater', { version: m.version, at: Date.now() });
+    }
     const yes = await winConfirm(
       `Soranix ${m.version} is available (you have ${m.current}).\n\n` +
       (notes ? `What's new:\n${notes}\n\n` : '') +
