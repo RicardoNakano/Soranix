@@ -609,9 +609,12 @@ app.whenReady().then(async () => {
   // The page still draws as if the layer started at the desktop's corner, so every Soranix window
   // landed off screen, leaving only the host's picture, which can't be clicked. Put it back.
   // (macOS with a second display does it too: the one-display layer came up 74 pt too high.)
+  // (Windows too, with a monitor that reaches above the others, here a portrait one 357 px
+  //  higher: the layer, which starts at that monitor's top, was found moved down to y = 0, so the player
+  //  could never be dragged higher than 357 px from the top of the other monitors.)
   let layerFixAt = 0;
   const keepLayerPlace = () => {
-    if (!(IS_LINUX || oneDisplay()) || !win || win.isDestroyed() || !win.isVisible() || visualizerFullscreen) return;
+    if (!(IS_LINUX || IS_WIN || oneDisplay()) || !win || win.isDestroyed() || !win.isVisible() || visualizerFullscreen) return;
     const want = span().bounds, b = win.getBounds();
     if (b.x === want.x && b.y === want.y && b.width === want.width && b.height === want.height) return;
     if (Date.now() - layerFixAt < 1000) return;   // (never a tug of war with the window manager)
