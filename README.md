@@ -292,6 +292,7 @@ Spotify Premium mode needs **Spotify Premium** (Spotify's rule for playback in t
 **Radio (live stations)**
 - Tens of thousands of live internet radio stations from [Radio Browser](https://www.radio-browser.info/), a free, open directory. No account needed.
 - Search by name, genre or country, or open **Discover**: Top Voted, Most Played, Recently Played, Lo-Fi & Chill, Jazz, Rock, Pop, and News & Talk.
+- Filters, typed in the search box and used together: `country:brazil` `tag:jazz` `language:portuguese` `bitrate:128` (that many kbps or more) `codec:aac` `order:clicks` (or `votes`, `name`, `bitrate`, `recent`, `random`). For example `country:brazil tag:jazz bitrate:128`. Countries and languages can be typed in English or Portuguese (`brasil`, `português`) and in other languages. The **?** next to the search box lists them.
 - Keep the ones you like in **Favorite stations**, and put stations in mixed playlists. The equalizer and visualizers work too.
 - Thanks to **zubir2k**.
 

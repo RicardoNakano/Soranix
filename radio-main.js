@@ -13,6 +13,32 @@ const FALLBACK_SERVERS = [
   'https://nl1.api.radio-browser.info',
 ];
 
+/* Filters typed in the search box with the words, all together:
+     country:brazil  tag:jazz (or genre:)  language:portuguese (or lang:)  codec:aac
+     bitrate:128 (that many kbps or more; kbps: too)  order:clicks (or sort:)
+   A value with spaces goes in quotes: country:"south korea". What's left is the station's name.
+   (search-commands.js has the ones for songs; these are only for Radio) */
+const NAME_LANGS = ['en', 'pt', 'es', 'fr', 'de', 'it', 'sv', 'ms', 'ru'];
+// order: Radio Browser's name for it, and whether the biggest comes first
+const ORDER = {
+  votes: ['votes', true], clicks: ['clickcount', true], popular: ['clickcount', true], trend: ['clicktrend', true],
+  name: ['name', false], bitrate: ['bitrate', true], quality: ['bitrate', true], recent: ['changetimestamp', true], random: ['random', false],
+};
+const RADIO_CMD = { country: 'country', tag: 'tag', genre: 'tag', language: 'language', lang: 'language', codec: 'codec', bitrate: 'bitrate', kbps: 'bitrate', order: 'order', sort: 'order' };
+function radioQuery(q) {
+  const out = {};
+  const rest = String(q || '').replace(/(^|\s)(country|tag|genre|language|lang|codec|bitrate|kbps|order|sort):(?:\s*["“”]([^"“”]*)["“”]?|([^\s"“”]+))/gi, (all, lead, name, quoted, word) => {
+    const key = RADIO_CMD[name.toLowerCase()], v = String(quoted ?? word ?? '').trim();
+    if (!v) return lead;
+    if (key === 'bitrate') { const n = parseInt(v, 10); if (!(n > 0)) return all; out.bitrate = n; }
+    else if (key === 'order') { const o = v.toLowerCase(); if (!ORDER[o]) return all; out.order = o; }
+    else out[key] = key === 'codec' ? v.toUpperCase() : v;
+    return lead;
+  });
+  out.rest = rest.replace(/\s+/g, ' ').trim();
+  return out;
+}
+
 /* The song on air, from a stream's own title (most music stations send "Artist - Title" in the
    stream, ICY metadata): { artist, title }, or null when the title is only the station's name,
    an ad or nothing. */
@@ -135,15 +161,16 @@ function register(ipcMain, app, { icyTitle = icyTitleFetch, onStream = () => {} 
      asked for once and matched here, also by the everyday English names. */
   const COUNTRY_SHORT = { uk: 'GB', england: 'GB', britain: 'GB', usa: 'US', america: 'US', uae: 'AE', holland: 'NL', turkey: 'TR' };
   const plain = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^the /, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // a code's everyday names in the languages Soranix speaks and a few more ("brasil", "alemanha")
+  const namesOf = (type, code) => NAME_LANGS.map(l => { try { return plain(new Intl.DisplayNames([l], { type }).of(code)); } catch { return ''; } }).filter(Boolean);
   let countries = null;
   async function countryCode(q) {
     const want = plain(q);
     if (!want) return '';
     if (!countries) {
-      const everyday = new Intl.DisplayNames(['en'], { type: 'region' });
       const list = await api('/json/countries?order=stationcount&reverse=true');   // (most stations first)
       countries = (Array.isArray(list) ? list : []).filter(c => /^[A-Z]{2}$/.test(c.iso_3166_1 || ''))
-        .map(c => { let n = ''; try { n = everyday.of(c.iso_3166_1); } catch {} return { code: c.iso_3166_1, names: [plain(n), plain(c.name)] }; });
+        .map(c => ({ code: c.iso_3166_1, names: [...namesOf('region', c.iso_3166_1), plain(c.name)] }));
     }
     const short = COUNTRY_SHORT[want] || (want.length === 2 ? want.toUpperCase() : '');
     const hit = countries.find(c => c.code === short)
@@ -151,6 +178,22 @@ function register(ipcMain, app, { icyTitle = icyTitleFetch, onStream = () => {} 
       || countries.find(c => c.names.some(n => n.startsWith(want)))
       || countries.find(c => c.names.some(n => n.includes(want)));
     return hit ? hit.code : '';
+  }
+  /* A typed language ("portuguese", "português", "pt") as Radio Browser's own name for it
+     ("portuguese"), from its list of languages, asked for once. */
+  let languages = null;
+  async function languageName(q) {
+    const want = plain(q);
+    if (!want) return '';
+    if (!languages) {
+      const list = await api('/json/languages?order=stationcount&reverse=true');
+      languages = (Array.isArray(list) ? list : []).filter(l => l && l.name)
+        .map(l => { const code = String(l.iso_639 || '').toLowerCase(); return { name: String(l.name), code, names: [plain(l.name), ...(code ? namesOf('language', code) : [])] }; });
+    }
+    const hit = (want.length <= 3 && languages.find(l => l.code === want))
+      || languages.find(l => l.names.includes(want))
+      || languages.find(l => l.names.some(n => n.startsWith(want)));
+    return hit ? hit.name : '';
   }
 
   const PAGE = 40, HOME_PAGE = 60;
@@ -172,15 +215,35 @@ function register(ipcMain, app, { icyTitle = icyTitleFetch, onStream = () => {} 
     async playlists() { return []; },
     async liked() { return loadFavs(); },
 
+    // The words, and any filters typed with them (radioQuery), asked together: jazz from Brazil
+    // in Portuguese at 128 kbps or more is one request. On the By Genre and By Country tabs the
+    // words are the genre or the country.
     async findPage(q, filter, next) {
       const off = Number(next) || 0;
-      const query = String(q || '').trim();
-      let param = filter === 'tag' ? 'tag' : 'name', value = query;
-      if (filter === 'country') {
-        param = 'countrycode'; value = await countryCode(query);
-        if (!value) return { items: [], next: null };
+      const f = radioQuery(q);
+      if (f.rest) {
+        if (filter === 'tag' && !f.tag) f.tag = f.rest;
+        else if (filter === 'country' && !f.country) f.country = f.rest;
+        else f.name = f.rest;
       }
-      const list = await api(`/json/stations/search?${param}=${encodeURIComponent(value)}&order=votes&reverse=true&hidebroken=true&limit=${PAGE}&offset=${off}`);
+      const ask = new URLSearchParams();
+      if (f.name) ask.set('name', f.name);
+      if (f.tag) ask.set('tag', f.tag);
+      if (f.country) {
+        const code = await countryCode(f.country);
+        if (!code) return { items: [], next: null };
+        ask.set('countrycode', code);
+      }
+      if (f.language) {
+        const name = await languageName(f.language);
+        if (!name) return { items: [], next: null };
+        ask.set('language', name);
+      }
+      if (f.codec) ask.set('codec', f.codec);
+      if (f.bitrate) ask.set('bitrateMin', String(f.bitrate));
+      const [order, reverse] = ORDER[f.order] || ORDER.votes;
+      ask.set('order', order); ask.set('reverse', String(reverse));
+      const list = await api(`/json/stations/search?${ask}&hidebroken=true&limit=${PAGE}&offset=${off}`);
       const items = stations(list);
       return { items, next: Array.isArray(list) && list.length >= PAGE ? String(off + PAGE) : null };
     },
@@ -273,4 +336,4 @@ function register(ipcMain, app, { icyTitle = icyTitleFetch, onStream = () => {} 
   });
 }
 
-module.exports = { register, songOnAir, icyTitleFetch };
+module.exports = { register, songOnAir, icyTitleFetch, radioQuery };

@@ -10,7 +10,7 @@ const path = require('path');
 const http = require('http');
 const dns = require('dns');
 
-const { register, songOnAir } = require('../radio-main.js');
+const { register, songOnAir, radioQuery } = require('../radio-main.js');
 const realFetch = globalThis.fetch;
 // (no name lookups: the first fallback server is used)
 dns.promises.resolve4 = async () => { throw new Error('offline'); };
@@ -184,6 +184,66 @@ test('search: stations by name, as tracks with their country and details', async
   assert.equal(t.link, 'https://jazz.test/');
   assert.equal(r.next, null, 'fewer than a page: no more');
   assert.match(asked[0].url, /name=jazz&/);
+});
+
+// ---------------------------------------------------------------- filters typed with the words
+
+test('radioQuery: filters and the words left for the name', () => {
+  assert.deepEqual(radioQuery('smooth country:brazil tag:jazz language:portuguese bitrate:128 codec:aac order:clicks'),
+    { country: 'brazil', tag: 'jazz', language: 'portuguese', bitrate: 128, codec: 'AAC', order: 'clicks', rest: 'smooth' });
+  assert.deepEqual(radioQuery('genre:"lo fi" country:"south korea" lang:ko kbps:96 sort:name'),
+    { tag: 'lo fi', country: 'south korea', language: 'ko', bitrate: 96, order: 'name', rest: '' });
+  assert.deepEqual(radioQuery('Jazz FM'), { rest: 'Jazz FM' });
+});
+
+test('radioQuery: a filter that makes no sense stays as words', () => {
+  assert.deepEqual(radioQuery('bitrate:high order:loudest'), { rest: 'bitrate:high order:loudest' });
+  assert.deepEqual(radioQuery('country:"" tag:jazz'), { tag: 'jazz', rest: '' }, 'an empty filter in quotes is dropped');
+});
+
+test('search: filters together in one request, countries and languages in other languages', async () => {
+  const rb = radio();
+  const asked = radioBrowser({
+    '/json/countries': [{ iso_3166_1: 'BR', name: 'Brazil' }, { iso_3166_1: 'DE', name: 'Germany' }],
+    '/json/languages': [{ name: 'portuguese', iso_639: 'pt' }, { name: 'german', iso_639: 'de' }],
+    '/json/stations/search': [STATION],
+  });
+  const r = await rb.call('findPage', 'smooth country:brasil tag:jazz language:português bitrate:128 codec:aac order:clicks', 'all');
+  assert.equal(r.items.length, 1);
+  const u = new URL(asked.pop().url), p = Object.fromEntries(u.searchParams);
+  assert.equal(p.name, 'smooth');
+  assert.equal(p.tag, 'jazz');
+  assert.equal(p.countrycode, 'BR');
+  assert.equal(p.language, 'portuguese');
+  assert.equal(p.bitrateMin, '128');
+  assert.equal(p.codec, 'AAC');
+  assert.equal(p.order, 'clickcount');
+  assert.equal(p.reverse, 'true');
+  await rb.call('findPage', 'language:de country:alemanha', 'all');
+  const p2 = Object.fromEntries(new URL(asked.pop().url).searchParams);
+  assert.equal(p2.language, 'german', 'a language by its code');
+  assert.equal(p2.countrycode, 'DE', 'a country by its Portuguese name');
+  assert.equal(p2.name, undefined, 'no words: no name');
+  assert.equal(p2.order, 'votes', 'most voted first unless asked');
+});
+
+test('search: on the genre and country tabs the words are the genre or country, with the filters', async () => {
+  const rb = radio();
+  const asked = radioBrowser({ '/json/countries': [{ iso_3166_1: 'BR', name: 'Brazil' }], '/json/stations/search': [STATION] });
+  await rb.call('findPage', 'samba bitrate:128', 'tag');
+  let p = Object.fromEntries(new URL(asked.pop().url).searchParams);
+  assert.equal(p.tag, 'samba'); assert.equal(p.bitrateMin, '128'); assert.equal(p.name, undefined);
+  await rb.call('findPage', 'brazil order:name', 'country');
+  p = Object.fromEntries(new URL(asked.pop().url).searchParams);
+  assert.equal(p.countrycode, 'BR'); assert.equal(p.order, 'name'); assert.equal(p.reverse, 'false');
+});
+
+test('search: an unknown country or language finds nothing, without asking for stations', async () => {
+  const rb = radio();
+  const asked = radioBrowser({ '/json/countries': [{ iso_3166_1: 'BR', name: 'Brazil' }], '/json/languages': [{ name: 'portuguese', iso_639: 'pt' }] });
+  assert.deepEqual(await rb.call('findPage', 'tag:jazz language:klingon', 'all'), { items: [], next: null });
+  assert.deepEqual(await rb.call('findPage', 'country:atlantis', 'all'), { items: [], next: null });
+  assert.ok(!asked.some(a => a.url.includes('/json/stations/search')));
 });
 
 test('search: by genre, and by country in everyday names', async () => {
