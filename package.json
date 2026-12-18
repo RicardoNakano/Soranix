@@ -1,6 +1,6 @@
 {
   "name": "soranix",
-  "version": "1.0.347",
+  "version": "1.0.349",
   "private": true,
   "license": "MIT",
   "description": "Classic-style desktop player for your Spotify account",
@@ -21,6 +21,7 @@
   "dependencies": {
     "butterchurn": "^2.6.7",
     "butterchurn-presets": "^2.4.7",
-    "hls.js": "^1.7.4"
+    "hls.js": "^1.7.4",
+    "koffi": "3.5.0"
   }
 }

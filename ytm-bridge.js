@@ -45,10 +45,25 @@ if (!window.__sx) window.__sx = (() => {
     const own = get('musicPlaylistShelfRenderer', 'musicPlaylistShelfContinuation', 'appendContinuationItemsAction');
     return own.length ? own : get('musicShelfRenderer', 'musicShelfContinuation');
   };
+  // Who a request speaks for, as the website's own requests say it: the Google account signed in
+  // (its number among the accounts in this window) and, when the account has more than one
+  // channel and another one was picked, that channel. Without these every request went to the
+  // first account's first channel: its library, playlists and recommendations (issue #86).
+  const apiHeaders = (cfg, origin) => {
+    const h = { 'content-type': 'application/json', 'x-goog-authuser': String(cfg.get('SESSION_INDEX') ?? 0), 'x-origin': origin };
+    const page = cfg.get('DELEGATED_SESSION_ID');
+    if (page) h['x-goog-pageid'] = String(page);
+    return h;
+  };
+  const apiContext = cfg => {
+    const ctx = cfg.get('INNERTUBE_CONTEXT') || {};
+    const page = cfg.get('DELEGATED_SESSION_ID');
+    return page ? { ...ctx, user: { ...ctx.user, onBehalfOfUser: String(page) } } : ctx;
+  };
   async function call(endpoint, body) {
     const cfg = window.ytcfg;
     if (!cfg?.get) throw new Error('YouTube Music is still loading');
-    const headers = { 'content-type': 'application/json', 'x-goog-authuser': '0', 'x-origin': location.origin };
+    const headers = apiHeaders(cfg, location.origin);
     // signed in: the website signs its requests like this
     const sid = (document.cookie.match(/(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID)=([^;]+)/) || [])[1];
     if (sid) {
@@ -57,7 +72,7 @@ if (!window.__sx) window.__sx = (() => {
       headers.authorization = `SAPISIDHASH ${ts}_${[...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
     }
     const r = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
-      method: 'POST', headers, credentials: 'include', body: JSON.stringify({ context: cfg.get('INNERTUBE_CONTEXT'), ...body }),
+      method: 'POST', headers, credentials: 'include', body: JSON.stringify({ context: apiContext(cfg), ...body }),
     });
     if (!r.ok) throw new Error('YouTube Music answered ' + r.status);
     return r.json();

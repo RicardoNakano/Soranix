@@ -48,7 +48,9 @@ const ERRORS = {
   13: 'Pandora found nothing for that.',
 };
 
-function register(ipcMain, app) {
+// (onStream: called before a song plays; main.js lets the page read its sound then, as for Radio's
+//  stations: Pandora's song servers don't allow it, and with the equalizer on the song played silent)
+function register(ipcMain, app, { onStream = () => {} } = {}) {
   const FILE = path.join(app.getPath('userData'), 'pandora.json');
   let cred = null;      // { user, pass }
   let ses = null;       // { partnerId, partnerToken, userId, userToken, offset }
@@ -194,10 +196,13 @@ function register(ipcMain, app) {
       return { items, next: null };
     },
     // Discover: your stations, then Pandora's genre stations by category
+    // Discover: your stations, then your top genres: Pandora's genre categories that match your
+    // stations' genres, the most of your stations first (not its whole list, A to Z)
     async home() {
-      const [mine, genres] = await Promise.all([PD_FN.playlists(), call('station.getGenreStations').catch(() => ({}))]);
+      const [list, genres] = await Promise.all([stations(), call('station.getGenreStations').catch(() => ({}))]);
+      const mine = [...list.filter(s => s.isQuickMix), ...list.filter(s => !s.isQuickMix)].map(station);
       const shelves = [{ title: 'Your stations', items: mine.map(s => ({ type: 'playlist', id: s.id, name: s.name, sub: s.sub, img: s.img })) }];
-      for (const c of genres.categories || []) {
+      for (const c of topGenres(list, genres.categories || [])) {
         shelves.push({ title: c.categoryName || 'Genre', items: (c.stations || []).map(g => ({ type: 'playlist', id: 'new:' + g.stationToken, name: g.stationName || '', sub: 'New station • genre' })) });
       }
       return shelves.filter(s => s.items.length);
@@ -220,6 +225,7 @@ function register(ipcMain, app) {
       const t = forTrack(id);
       if (!t) return { expired: true };
       if (Date.now() - t.at > 3 * 3600e3) { TRACKS.delete(String(id)); return { expired: true, station: t.station }; }
+      onStream();
       return { url: t.url, hls: false, track: t.track };
     },
   };
@@ -230,4 +236,22 @@ function register(ipcMain, app) {
   });
 }
 
-module.exports = { register };
+/* Your top genres: Pandora's genre categories that match your stations' genres (Pandora names a
+   station's genre a little differently from its categories: "Dance / Electronica" and
+   "Dance/Electronic", "R&B / Soul" and "R&B/Soul/Funk": matched by their main words), each scored
+   by how many of your stations have that genre; the best n. A genre no category matches (Holiday,
+   Bluegrass) is left out rather than guessed. */
+const GENRE_SKIP = new Set(['and', 'the', 'of', 'in', 'music', 'new', 'today']);
+const genreWords = s => new Set(String(s || '').toLowerCase().replace(/r\s*&\s*b/g, 'rnb').split(/[^a-z0-9]+/)
+  .filter(w => w.length > 1 && !GENRE_SKIP.has(w)).map(w => w.replace(/a$/, '')));   // (electronica: electronic)
+function topGenres(stations, categories, n = 9) {
+  const count = new Map();
+  for (const st of stations || []) if (!st.isQuickMix) for (const g of st.genre || []) count.set(g, (count.get(g) || 0) + 1);
+  const mine = [...count].map(([g, k]) => [genreWords(g), k]);
+  return (categories || []).map((c, i) => {
+    const cw = genreWords(c.categoryName);
+    return { c, i, score: mine.reduce((sum, [gw, k]) => sum + ([...gw].some(w => cw.has(w)) ? k : 0), 0) };
+  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score || a.i - b.i).slice(0, n).map(x => x.c);
+}
+
+module.exports = { register, topGenres };

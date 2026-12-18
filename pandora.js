@@ -54,10 +54,44 @@ const PD_LOCAL = {
     a.src = s.url;
     if (Number(startMs) > 0) a.addEventListener('loadedmetadata', () => { a.currentTime = Number(startMs) / 1000; }, { once: true });
     await a.play().catch(e => { if (!/interrupted|aborted/i.test(e.message)) throw e; });
+    pdPlayed(s.track?.station || PD.stationOf[String(id)]);   // (the stations' order: recently played)
     return true;
   },
   async cue() { return true; },
 };
+/* Your stations' order in the library: recently played first (Soranix keeps when each one last
+   played: Pandora's list doesn't say), A to Z, or Pandora's own. Shuffle stays on top (Liked). */
+function pdSorted(list, how, playedAt) {
+  if (how === 'az') return list.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base', numeric: true }));
+  if (how === 'pandora') return list.slice();
+  // (recently played: the ones played, newest first; then the rest in Pandora's order)
+  return list.map((p, i) => [p, i]).sort((x, y) => ((playedAt[y[0].id] || 0) - (playedAt[x[0].id] || 0)) || x[1] - y[1]).map(x => x[0]);
+}
+const pdSortNow = () => LS.get('pdSort', 'recent');
+// the button above Discover's tiles: the order now; a click, the next one
+const PD_ORDERS = ['recent', 'az', 'pandora'];
+const pdSortLabel = () => ({ recent: 'Sort: recently played', az: 'Sort: A to Z', pandora: "Sort: Pandora's order" })[pdSortNow()] || 'Sort: recently played';
+const pdSortNext = () => PD_ORDERS[(PD_ORDERS.indexOf(pdSortNow()) + 1) % PD_ORDERS.length];
+// a new order: the sidebar, and Discover's tiles when they're showing
+function pdSortSet(k) { LS.set('pdSort', k); ytRenderTree(); if (L.view?.node === 'ythome') ytHome(); }
+function pdPlayed(station) {
+  if (!station) return;
+  const at = LS.get('pdPlayedAt', {});
+  if (at[station] && Date.now() - at[station] < 60000) return;   // (the same station's next song: no change)
+  at[station] = Date.now(); LS.set('pdPlayedAt', at);
+  if (YT.svc === 'pd' && pdSortNow() === 'recent') ytRenderTree();
+}
+// your stations (Discover's tiles): Shuffle first, then sorted as the sidebar is
+const pdStationOrder = items => {
+  const quick = items.filter(x => /^Shuffle/.test(x.sub || ''));
+  return [...quick, ...pdSorted(items.filter(x => !quick.includes(x)), pdSortNow(), LS.get('pdPlayedAt', {}))];
+};
+// right-click on one of your stations: how they're sorted
+const pdSortItems = () => [
+  { label: 'Stations: recently played first', check: pdSortNow() === 'recent', fn: () => pdSortSet('recent') },
+  { label: 'Stations: A to Z', check: pdSortNow() === 'az', fn: () => pdSortSet('az') },
+  { label: 'Stations: in Pandora\'s order', check: pdSortNow() === 'pandora', fn: () => pdSortSet('pandora') },
+];
 const pdRoute = async (fn, args) => {
   if (fn in PD_LOCAL) return PD_LOCAL[fn](...args);
   const r = await window.desktop.pdapi(fn, args);
@@ -137,5 +171,5 @@ function pdStationItems(r) {
     if (!(await winConfirm(`Delete the Pandora station "${p.name}"?`, { title: 'DELETE STATION', ok: 'Delete' }))) return;
     try { await pdApi('deleteStation', p.id); showMsg('STATION DELETED', 2000); ytLoadPlaylists(true); }
     catch (e) { showMsg('PANDORA: ' + e.message.toUpperCase(), 4000); }
-  } }];
+  } }, '-', ...pdSortItems()];
 }

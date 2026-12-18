@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 const ROOT = __dirname;
 const OUT = path.join(ROOT, 'release', 'Soranix');
 const DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
-const APP_FILES = ['main.js', 'preload.js', 'index.html', 'i18n.js', 'app.js', 'ytm.js', 'navidrome.js', 'navidrome-main.js', 'plex.js', 'plex-main.js', 'radio.js', 'radio-main.js', 'pandora.js', 'pandora-main.js', 'ytm-bridge.js', 'ytm-preload.js', 'eq-frame.js', 'spw-preload.js', 'skin.js', 'versions.js', 'style.css', 'smooth.css', 'manifest.json', 'downloads.js', 'import-dl.js', 'spf.js', 'local.js', 'local-tags.js', 'chat.js'];
+const APP_FILES = ['main.js', 'preload.js', 'index.html', 'i18n.js', 'app.js', 'search-commands.js', 'ytm.js', 'navidrome.js', 'navidrome-main.js', 'plex.js', 'plex-main.js', 'radio.js', 'radio-main.js', 'pandora.js', 'pandora-main.js', 'tunein.js', 'tunein-main.js', 'ytm-bridge.js', 'ytm-preload.js', 'eq-frame.js', 'spw-preload.js', 'skin.js', 'versions.js', 'style.css', 'smooth.css', 'manifest.json', 'downloads.js', 'import-dl.js', 'spf.js', 'local.js', 'local-tags.js', 'link-watch.js', 'windows-audio.js', 'chat.js', 'services.js', 'remote.js', 'api.js', 'api-main.js', 'mcp-main.js'];
 const PORTABLE = process.argv.includes('--portable');    // a copy that keeps its data next to itself
 const SKIP_VMP = process.argv.includes('--skip-vmp');    // no castLabs account: Spotify Premium won't play
 const pkg = require('./package.json');
@@ -29,9 +29,9 @@ for (const f of APP_FILES) fs.copyFileSync(path.join(ROOT, f), path.join(appDir,
 fs.cpSync(path.join(ROOT, 'locales'), path.join(appDir, 'locales'), { recursive: true });
 for (const f of fs.readdirSync(path.join(ROOT, 'icons')).filter(f => /\.(png|ico)$/.test(f)))
   fs.copyFileSync(path.join(ROOT, 'icons', f), path.join(appDir, 'icons', f));
-fs.mkdirSync(path.join(appDir, 'helpers'), { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'helpers', 'balance.exe'), path.join(appDir, 'helpers', 'balance.exe'));
-fs.copyFileSync(path.join(ROOT, 'helpers', 'clip.exe'), path.join(appDir, 'helpers', 'clip.exe'));
+// koffi (windows-audio.js calls Windows through it): only the files it runs from
+for (const f of ['koffi/package.json', 'koffi/index.cjs', 'koffi/LICENSE.txt', 'koffi/src/koffi/index.cjs', 'koffi/src/koffi/src/static.cjs', '@koromix/koffi-win32-x64'])
+  fs.cpSync(path.join(ROOT, 'node_modules', f), path.join(appDir, 'node_modules', f), { recursive: true });
 fs.mkdirSync(path.join(appDir, 'vendor'), { recursive: true });
 for (const f of fs.readdirSync(path.join(ROOT, 'vendor')))
   fs.copyFileSync(path.join(ROOT, 'vendor', f), path.join(appDir, 'vendor', f));

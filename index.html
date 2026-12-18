@@ -226,7 +226,6 @@
           <ol>
             <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and click <b>Create app</b>.</li>
             <li>Add this <b>Redirect URI</b> exactly:<br><code id="redir"></code></li>
-            <li>Tick <b>Web API</b> and <b>Web Playback SDK</b>, then save.</li>
             <li>In the app, open <b>User Management</b> and add the email of each Spotify account you'll sign in with (yours too).</li>
             <li>Copy the app's <b>Client ID</b> and paste it here:</li>
           </ol>
@@ -246,6 +245,7 @@
             <button class="btn sm" id="lib-back" title="Back">&#9664;</button>
             <input id="q" placeholder="Search songs, artists, albums, playlists..." spellcheck="false">
             <button class="btn sm" id="b-search">Search</button>
+            <button class="btn sm" id="b-searchcmd" title="Search commands" aria-label="Search commands">?</button>
           </div>
           <div class="tabs" id="tabs"></div>
           <div class="viewhead" id="viewhead"></div>
@@ -255,6 +255,7 @@
             <button class="btn" id="lib-enq">Enqueue</button>
             <button class="btn" id="lib-more">More</button>
             <button class="btn" id="lib-newmix" title="A fresh mix (2 Spotify requests)" style="display:none">New mix</button>
+            <button class="btn" id="lib-sort" title="The order of your stations here and in the sidebar" style="display:none">Sort</button>
             <span class="libstatus" id="libstatus"></span>
           </div>
         </div>
@@ -354,11 +355,15 @@
   </div>
 </div>
 <script src="i18n.js"></script>
+<script src="search-commands.js"></script>
 <script src="ytm.js"></script>
 <script src="navidrome.js"></script>
 <script src="plex.js"></script>
 <script src="radio.js"></script>
 <script src="pandora.js"></script>
+<script src="tunein.js"></script>
+<script src="services.js"></script>
+<script src="remote.js"></script>
 <script src="skin.js"></script>
 <script src="versions.js"></script>
 <script src="app.js"></script>
@@ -366,5 +371,6 @@
 <script src="local.js"></script>
 <script src="chat.js"></script>
 <script src="import-dl.js"></script>
+<script src="api.js"></script>
 </body>
 </html>

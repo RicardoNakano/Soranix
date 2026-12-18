@@ -80,6 +80,9 @@ function lfToRow(t) {
     kbps: t.kbps || 0,
     khz: t.khz || 0,
     fmt: t.fmt || '',
+    albumArtist: t.albumArtist || '',
+    disc: t.disc || 0,
+    comp: !!t.comp,
     track: t.track || 0,
     year: t.year || 0,
     path: t.path || '',
@@ -224,13 +227,17 @@ const lfSortKey = () => LF_SORTS.some(([k]) => k === LS.get('lfSort')) ? LS.get(
 const LF_ORDER = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });   // (one for all: much faster with big libraries)
 const lfCmp = (a, b) => LF_ORDER.compare(String(a || ''), String(b || ''));
 function lfSortRows(rows) {
+  // (by artist or album: each album's songs together, as on its own page)
+  const key = lfSortKey(), at = new Map();
+  if (key === 'artist' || key === 'album') { let n = 0; for (const g of lfAlbums(rows)) for (const t of g.tracks) at.set(t.id, n++); }
+  const inAlbum = (a, b) => at.get(a.id) - at.get(b.id);
   const by = {
     title: (a, b) => lfCmp(a.title, b.title) || lfCmp(a.artist, b.artist) || lfCmp(a.path, b.path),
-    artist: (a, b) => lfCmp(a.artist, b.artist) || lfCmp(a.album, b.album) || (a.track || 9999) - (b.track || 9999) || lfCmp(a.title, b.title),
-    album: (a, b) => lfCmp(a.album, b.album) || (a.track || 9999) - (b.track || 9999) || lfCmp(a.title, b.title),
+    artist: (a, b) => lfCmp(a.artist, b.artist) || inAlbum(a, b),
+    album: inAlbum,
     file: (a, b) => lfCmp(a.path, b.path),
   };
-  return rows.slice().sort(by[lfSortKey()]);
+  return rows.slice().sort(by[key]);
 }
 function lfSortMenu(e) {
   openMenu(e, LF_SORTS.map(([k, label]) => ({
@@ -266,6 +273,7 @@ function lfRenderTree() {
     ? LF_STATE.folders.map((f, i) => ['lf:dir:' + i, f.split(/[\\/]/).filter(Boolean).pop() || f, 0])
     : [['lf:add-folder', 'No folders yet — click Open folder', 0]];
   const nodes = [
+    ...sxTreeNodes(),
     ['grp', 'My music' + (n ? ` (${n})` : '')],
     ['lf:all', 'All songs'],
     ['lf:albums', 'Albums'],
@@ -286,17 +294,64 @@ function lfInDir(t, dir) {
   return p.startsWith(d) && (p[d.length] === '\\' || p[d.length] === '/');
 }
 
-function lfAlbumCards() {
-  const map = new Map();
-  for (const t of LF_STATE.tracks) {
-    const key = (t.album || 'Unknown Album').toLowerCase();
-    let g = map.get(key);
-    if (!g) { g = { type: 'lf-album', id: key, name: t.album || 'Unknown Album', sub: t.artist || '', img: t.img || '', tracks: [] }; map.set(key, g); }
-    g.tracks.push(t);
-    if (!g.img && t.img) g.img = t.img;
-    if (!g.sub && t.artist) g.sub = t.artist;
+/* Albums from tags as people really have them (lfAlbums: songs in, albums out; nothing else used):
+   - no album tag: the folder's one tagged album, when most of its songs have it, else the folder's name
+   - "Album (Disc 2)", or a folder "CD2" inside the album's: one album, in disc order
+   - the same name twice ("Greatest Hits"): told apart by album artist. Without one by the songs'
+     artist, when a folder's songs all have the same one, else by folder */
+const LF_DISC_DIR = /^(?:cd|dis[ck])\s*[-_.]?\s*(\d{1,2})(?!\d)/i;
+const LF_DISC_NAME = /\s*(?:[([]\s*(?:cd|dis[ck])\s*(\d{1,2})\s*[)\]]|[-,:]\s*(?:cd|dis[ck])\s*(\d{1,2}))\s*$/i;
+const lfKey = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+// "Queen feat. David Bowie", "Queen, David Bowie" -> "queen"
+const lfMainArtist = s => lfKey(String(s || '').split(/\s*[,;]\s*|\s+(?:feat|ft|featuring)\b/i)[0]);
+const lfTrackCmp = (a, b) => (a.discNo || a.disc || 1) - (b.discNo || b.disc || 1) || (a.track || 9999) - (b.track || 9999) || lfCmp(a.path, b.path) || lfCmp(a.title, b.title);
+
+function lfAlbums(tracks) {
+  const dirs = new Map();
+  for (const t of tracks) {
+    const parts = String(t.dir || '').split(/[\\/]/).filter(Boolean), cd = parts.length > 1 && LF_DISC_DIR.exec(parts[parts.length - 1]);
+    if (cd) parts.pop();
+    const dir = parts.join('/').toLowerCase(), tag = String(t.album || '').trim(), m = LF_DISC_NAME.exec(tag);
+    const name = m && m.index > 0 ? tag.slice(0, m.index) : tag;
+    if (!dirs.has(dir)) dirs.set(dir, { dir, folder: parts.length && !/^[a-z]:$/i.test(parts[parts.length - 1]) ? parts[parts.length - 1] : '', songs: [] });
+    dirs.get(dir).songs.push({ t, name, disc: t.disc || (m && m.index > 0 ? +(m[1] || m[2]) : 0) || (cd ? +cd[1] : 0) });
   }
-  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => ({ ...g, sub: [g.sub, `${g.tracks.length} songs`].filter(Boolean).join(' • ') }));
+  const albums = new Map();
+  for (const { dir, folder, songs } of dirs.values()) {
+    const tagged = songs.filter(s => s.name), one = new Set(tagged.map(s => lfKey(s.name))).size === 1 && tagged.length * 2 > songs.length;
+    const here = new Map();   // this folder's albums
+    for (const s of songs) {
+      const name = s.name || (one ? tagged[0].name : folder), k = lfKey(name);
+      if (!here.has(k)) here.set(k, { name, songs: [] });
+      here.get(k).songs.push(s);
+    }
+    for (const [k, a] of here) {
+      const various = s => (s.t.comp && !s.t.albumArtist ? 'Various Artists' : s.t.albumArtist);
+      const owners = new Map(a.songs.filter(various).map(s => [lfMainArtist(various(s)), various(s)]));
+      const artists = new Map(a.songs.filter(s => s.t.artist).map(s => [lfMainArtist(s.t.artist), s.t.artist]));
+      for (const s of a.songs) {
+        // (a song without an album artist goes with the folder's only one)
+        const by = various(s) || (owners.size === 1 ? [...owners.values()][0] : '');
+        const who = by ? lfMainArtist(by) : artists.size === 1 ? [...artists.keys()][0] : '';
+        const id = k ? k + '|' + (who || dir) : '';   // ('': no name at all)
+        let g = albums.get(id);
+        if (!g) albums.set(id, g = { id, name: a.name, by: '', tracks: [] });
+        if (by && !g.by) g.by = by;
+        g.tracks.push(s.disc === (s.t.disc || 0) ? s.t : { ...s.t, discNo: s.disc });
+      }
+    }
+  }
+  return [...albums.values()].map(g => {
+    const who = new Map(); for (const t of g.tracks) if (t.artist) who.set(lfMainArtist(t.artist), who.get(lfMainArtist(t.artist)) || t.artist);
+    return { ...g, by: g.by || (who.size > 1 ? 'Various Artists' : [...who.values()][0] || ''), tracks: g.tracks.sort(lfTrackCmp) };
+  }).sort((a, b) => lfCmp(a.name, b.name) || lfCmp(a.by, b.by));
+}
+
+function lfAlbumCards() {
+  return lfAlbums(LF_STATE.tracks).map(g => ({
+    type: 'lf-album', id: g.id, name: g.name || 'Unknown Album', img: g.tracks.find(t => t.img)?.img || '', tracks: g.tracks,
+    sub: [g.by, `${g.tracks.length} songs`].filter(Boolean).join(' • '),
+  }));
 }
 
 function lfArtistRows() {
@@ -311,17 +366,17 @@ function lfArtistRows() {
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => ({ ...g, sub: `${g.tracks.length} songs` }));
 }
 
-// one album's songs, in track order
+// one album's songs, in disc and track order
 function lfAlbumView(c) {
   return {
     node: 'lf:album:' + c.id, kind: 'track', title: c.name, sub: c.sub,
-    rows: c.tracks.slice().sort((a, b) => (a.track || 9999) - (b.track || 9999) || a.title.localeCompare(b.title)),
+    rows: c.tracks.slice(),
   };
 }
 // right-click a local song > Go to album: the album it is on, from My music's Albums
 function lfFindAlbum(t) {
-  const key = (t?.album || 'Unknown Album').toLowerCase();
-  return lfAlbumCards().find(c => c.id === key) || null;
+  const id = String(t?.id || idOf(t?.uri));
+  return lfAlbumCards().find(c => c.tracks.some(x => x.id === id)) || null;
 }
 function lfGoAlbum(t) {
   const c = lfFindAlbum(t); if (!c) return;
@@ -384,12 +439,13 @@ function lfOpenNode(id, push = true) {
 }
 
 function lfSearch(q) {
-  const term = String(q || '').trim().toLowerCase();
-  if (!term) return lfOpenNode(LF_STATE.node || 'lf:all', false);
-  const rows = lfSortRows(LF_STATE.tracks.filter(t =>
+  const cmd = SEARCHCMD.parse(q), term = cmd.rest.toLowerCase();   // (artist:"Name", year:1994...: search-commands.js)
+  if (!term && !cmd.any) return lfOpenNode(LF_STATE.node || 'lf:all', false);
+  const kept = SEARCHCMD.keep(LF_STATE.tracks, cmd);
+  const rows = lfSortRows(kept.rows.filter(t =>
     t.title.toLowerCase().includes(term) || t.artist.toLowerCase().includes(term) ||
     t.album.toLowerCase().includes(term) || t.path.toLowerCase().includes(term)));
-  setView({ node: 'lf:search', kind: 'track', title: `Local search: ${q}`, sub: `${rows.length} matching songs`, rows, empty: `No local songs match "${q}".` }, true);
+  setView({ node: 'lf:search', kind: 'track', title: `Local search: ${q}`, sub: kept.unused.length ? SEARCHCMD.NOTE : `${rows.length} matching songs`, rows, empty: `No local songs match "${q}".` }, true);
 }
 
 async function lfAddFolder() {
@@ -448,8 +504,9 @@ async function lfSongInfo(t) {
     meta.artist || (t.artists || []).map(a => a.name).join(', ') || 'Unknown artist',
     '',
     meta.album ? 'Album:      ' + meta.album : null,
+    meta.albumArtist && meta.albumArtist !== meta.artist ? 'Album by:   ' + meta.albumArtist : null,
     meta.year ? 'Year:       ' + meta.year : null,
-    meta.track ? 'Track:      ' + meta.track : null,
+    meta.track ? 'Track:      ' + meta.track + (meta.disc ? ` (disc ${meta.disc})` : '') : null,
     'Format:     ' + (meta.fmt || '?') + (meta.kbps ? ` · ${meta.kbps} kbps` : '') + (meta.khz ? ` · ${meta.khz} kHz` : ''),
     'Length:     ' + fmt(meta.dur || S.dur),
     meta.path ? 'File:       ' + meta.path : null,

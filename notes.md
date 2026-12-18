@@ -1,32 +1,29 @@
-## What's new in 1.0.347
+## What's new in 1.0.349
 
 **Join the Soranix Discord:** https://discord.gg/NGJ5wzVEd5
 
-**Pandora (USA only, new: please test)**
-- A new music service: sign in with your Pandora account and play your stations. Make a station from a song or artist, delete one, give thumbs up or down, or tell it you're tired of a song. It hasn't been tested much with real accounts yet, so tell us how it goes (thanks to **jasonkemm**).
+**Favorites and Recent, across your services**
+- Keep the playlists, albums and radio stations you always play in one place: right-click one > **Add to Favorites**. **Favorites** and **Recent** are at the top of the library in every service, and playing one switches service for you.
+- **Settings > Favorites** saves them to a file, for a new computer (thanks to **jasonkemm**).
 
-**Radio**
-- Another new service: thousands of live internet radio stations from Radio Browser. Search by name, country or genre, and keep your favorite stations (thanks to **zubir2k**).
+**Search commands**
+- Type `artist:"Nas"`, `album:`, `track:` or `year:1990-1999` in the search box to narrow a search. The new **?** button next to it lists them.
 
-**Soranix in your language**
-- Soranix can now be translated, and **Swedish** is the first language. Change it in **Settings > Language** (thanks to **yeager**).
+**Russian**
+- Soranix now speaks five languages (thanks to **Yodalus**). Change it in **Settings > Language**.
 
-**Portable mode (Windows)**
-- Copy the Soranix folder to a USB drive, for example, and put an empty file called `portable.txt` next to `Soranix.exe`. Your settings, sign-ins and downloads then stay in a `data` folder beside it (thanks to **zubir2k**).
+**Local API, for scripts, home automation and AI agents**
+- Programs on your computer can see what plays and press the player's buttons. It's off until you turn it on in **Settings > Local API** (thanks to **Breakerz**).
 
 **New**
-- **Go to album** (right-click a song) now also works with YouTube Music, your local files, Navidrome and Plex (thanks to **ChrisNourse**).
-- **Local player:** sort your library (thanks to **guiserrao85**).
-- Windows snap to each other while you resize them too (thanks to **guiserrao85**).
-- The **Up Next** window can be resized (thanks to **ChrisNourse**).
-
-**Better**
-- **Less memory** with Spotify and the Local player: about 30 MB less when Soranix starts.
-- **Skins:** the player's analyser uses the skin's own colors, and the title always shows (thanks to **brandonpierce**).
-- **Mac:** sizes are right on Retina screens (thanks to **ktxed**), and two displays work better (thanks to **brandonpierce**).
+- **Plex:** pick which music library to use (thanks to **jasonkemm**).
+- **Pandora:** sort your stations, and Discover shows your top genres first (thanks to **jasonkemm**).
+- **Spotify:** Discover new music finds artists like the ones you listen to (thanks to **jasonkemm**).
+- **Skins** show their own logo. To see Soranix's logo instead, turn it on in Settings.
 
 **Fixes**
-- **YouTube Music:** your list plays on when YouTube's autoplay tries to take over (thanks to **ChrisNourse**).
-- **YouTube Music:** playlists show only their own songs, not the suggestions under them.
-- **Local player:** more FLAC files show their title, artist and length. Press ⟳ in My music once to read them again (thanks to **brandonpierce**).
-- **Mac and Linux:** the hidden player windows tell websites your computer's real system (thanks to **jasonkemm**).
+- Two small helper programs that some antivirus programs flagged by mistake are gone. Soranix does their work itself now.
+- **YouTube Music** uses the channel you picked when you signed in (thanks to **jasonkemm**).
+- **Spotify Premium:** when sign-in fails because of the Client ID or Redirect URI, Soranix says what to fix instead of showing a black window (thanks to **jasonkemm**).
+- **Pandora** no longer goes silent when the equalizer is on (thanks to **jasonkemm**).
+- Closed windows open where you left them after a restart, and skins mark the search tab you're on again (thanks to **GhettoBarbieHoodRat**).
