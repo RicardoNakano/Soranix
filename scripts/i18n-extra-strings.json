@@ -907,5 +907,14 @@
   "Web API",
   "Web Playback SDK",
   "__I18N_0__ - Likes",
-  "__I18N_0__ - Popular tracks"
+  "__I18N_0__ - Popular tracks",
+  "From a country: country:brazil",
+  "A genre: tag:jazz",
+  "In a language: language:portuguese",
+  "Good sound: bitrate:128 (kbps or more)",
+  "One format: codec:aac",
+  "Most played first: order:clicks",
+  "Also order:votes, order:name, order:bitrate, order:recent, order:random",
+  "They work together: country:brazil tag:jazz bitrate:128",
+  "Two words in quotes: country:\"south korea\""
 ]

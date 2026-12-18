@@ -6838,12 +6838,25 @@ const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '
    understands. Clicking one puts it in the box, ready for the name. */
 function searchCmdMenu(e) {
   const loc = typeof locOn === 'function' && locOn(), svc = loc ? 'lf' : YT.on ? YT.svc : 'spotify';
-  if (/^(rb|ti|pd)$/.test(svc)) return openMenu(e, [{ label: 'This service is searched by words only', disabled: true, web: true }]);
+  if (/^(ti|pd)$/.test(svc)) return openMenu(e, [{ label: 'This service is searched by words only', disabled: true, web: true }]);
   const put = (text, back = 0) => {
     const q = $('#q'), v = q.value.trim();
     q.value = (v ? v + ' ' : '') + text; q.focus(); q.setSelectionRange(q.value.length - back, q.value.length - back);
   };
   const item = (label, text, back) => ({ label, web: true, fn: () => put(text, back) });
+  // Radio: filters for Radio Browser's stations (radio-main.js, radioQuery)
+  if (svc === 'rb') return openMenu(e, [
+    { label: 'Type these in the search box, or click one', disabled: true, web: true }, '-',
+    item('From a country: country:brazil', 'country:'),
+    item('A genre: tag:jazz', 'tag:'),
+    item('In a language: language:portuguese', 'language:'),
+    item('Good sound: bitrate:128 (kbps or more)', 'bitrate:128'),
+    item('One format: codec:aac', 'codec:'),
+    item('Most played first: order:clicks', 'order:clicks'),
+    item('Also order:votes, order:name, order:bitrate, order:recent, order:random', 'order:'),
+    '-', { label: 'They work together: country:brazil tag:jazz bitrate:128', disabled: true, web: true },
+    { label: 'Two words in quotes: country:"south korea"', disabled: true, web: true },
+  ]);
   openMenu(e, [
     { label: 'Type these in the search box, or click one', disabled: true, web: true }, '-',
     item('Only this artist: artist:"Nas"', 'artist:""', 1),
@@ -7400,7 +7413,7 @@ window.desktop?.onUpdate?.(async m => {
     const notes = plainNotes(m.notes);
     if (m.fork) {   // (this fork never installs the original's releases: it reminds you to merge them)
       await winAlert(
-        `O Soranix original (mixooo/Soranix) lançou a versão ${m.version} (você tem ${m.current}).\n\n` +
+        `O Soranix original (github.com/mixooo/Soranix) lançou a versão ${m.version} (você tem ${m.current}).\n\n` +
         (notes ? `Novidades:\n${notes}\n\n` : '') +
         'Esta cópia é o seu fork, então ela não instala a versão do original (você perderia suas mudanças). ' +
         'Faça o merge do original no seu fork e gere um novo .msi.',

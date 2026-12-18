@@ -938,8 +938,9 @@ async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
   L.q = q; YT.searchTab = filter;
   const kind = { albums: 'album', artists: 'artist', playlists: 'playlist' }[filter] || 'track';
   // search commands (artist:"Name"...): their words are searched, and the results kept to what was
-  // asked. Stations are searched by the words alone
-  const cmd = SEARCHCMD.parse(q), ask = cmd.any ? cmd.words : q, checks = cmd.any && kind !== 'playlist' && !/^(rb|ti|pd)$/.test(YT.svc);
+  // asked. Stations are searched by the words alone; Radio's own filters (country:, tag:, language:...)
+  // go to radio-main.js as typed
+  const cmd = SEARCHCMD.parse(q), ask = cmd.any && YT.svc !== 'rb' ? cmd.words : q, checks = cmd.any && kind !== 'playlist' && !/^(rb|ti|pd)$/.test(YT.svc);
   const view = { node: 'ytsearch', title: 'Search: ' + q, sub: W().name, kind, rows: [], loading: true, tabs: YT.svc === 'sc' ? SC_TABS : YT.svc === 'nd' ? ND_TABS : YT.svc === 'px' ? PX_TABS : YT.svc === 'rb' ? RB_TABS : YT.svc === 'ti' ? TI_TABS : YT.svc === 'pd' ? [['playlists', 'Start a station']] : YT_TABS, tabKey: filter, onTab: k => ytSearch(q, k, false) };
   setView(view, push);
   try {
@@ -951,7 +952,7 @@ async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
     const [first, songs1] = await Promise.all([page(filter, f), both ? page('songs', 'songs').catch(() => null) : null]);
     const found = first.items.map(ytItem).filter(r => r && r.type === kind);
     const fit = () => {
-      const k = checks ? SEARCHCMD.keep(found, cmd) : { rows: found, unused: cmd.cmds };
+      const k = checks ? SEARCHCMD.keep(found, cmd) : { rows: found, unused: YT.svc === 'rb' ? [] : cmd.cmds };
       view.rows = k.rows.slice(); view.sub = k.unused.length ? SEARCHCMD.NOTE : W().name;
     };
     const addNew = items => { const seen = new Set(found.map(x => x.uri || x.id)); found.push(...items.map(ytItem).filter(x => x && x.type === kind && !seen.has(x.uri || x.id) && seen.add(x.uri || x.id))); fit(); };
