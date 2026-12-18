@@ -1,7 +1,7 @@
 // Mac and Linux versions of what Soranix does with small helpers or the registry on Windows:
-// balance, lowering the music while someone talks, copied music links, spotify: links and updates.
+// balance, lowering the music while someone talks, spotify: links and updates.
 // main.js loads this file only on Mac and Linux, so the Windows app doesn't include it.
-const { app, clipboard } = require('electron');
+const { app } = require('electron');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -71,24 +71,6 @@ async function voiceScan() {
     p.on('exit', () => { if (ears.get(id) === p) ears.delete(id); });
   }
   for (const [id, p] of ears) if (!live.has(id)) { p.kill(); ears.delete(id); }
-}
-
-// ---------------------------------------------------------------- copied music links
-let clipTimer = 0;
-function linkWatch(on, copied) {
-  clearInterval(clipTimer);
-  if (!on) return false;
-  let last = null, busy = false;
-  clipTimer = setInterval(async () => {
-    if (busy) return; busy = true;
-    try {
-      const t = String(await clipboard.readText() || '').trim();
-      // what was copied before Soranix started isn't news
-      if (last !== null && t !== last && t.length < 2000 && /^(https?:\/\/|spotify:)/i.test(t)) copied(t);
-      last = t;
-    } catch {} finally { busy = false; }
-  }, 1000);
-  return true;
 }
 
 // ---------------------------------------------------------------- spotify: links open in Soranix
@@ -166,5 +148,5 @@ async function install(file) {
   fs.rmSync(file, { force: true });
 }
 
-app.on('will-quit', () => { clearInterval(timer); clearInterval(clipTimer); voiceStop(); });
-module.exports = { onMix: fn => { setMix = fn; }, balance, setDuck, linkWatch, spotifyLinks, setLogin, loginOn, pickAsset, install };
+app.on('will-quit', () => { clearInterval(timer); voiceStop(); });
+module.exports = { onMix: fn => { setMix = fn; }, balance, setDuck, spotifyLinks, setLogin, loginOn, pickAsset, install };

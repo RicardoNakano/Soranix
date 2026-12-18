@@ -329,6 +329,13 @@ function skinContrast(a, b) {
   const x = lum(a), y = lum(b);
   return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 }
+// the search tab you're on (Songs / Artists...): in the skin's selection colour, or in the buttons'
+// colours turned round when that is too close to the other tabs' colour; its text one that reads there
+function skinTabOn(col) {
+  const bg = !col.headBg || skinContrast(col.selBg, col.headBg) >= 1.25 ? col.selBg : col.btnText;
+  const text = [col.itemFg, col.headBg, '#ffffff', '#000000'].find(t => t && skinContrast(t, bg) >= 3) || col.itemFg;
+  return { tabOnBg: bg, tabOnText: text };
+}
 
 /* ---- wearing a skin */
 async function skinApply(name) {
@@ -360,6 +367,7 @@ async function skinApply(name) {
   // header's colour, so text that can't be read on it becomes the header's own text colour (or white / black)
   if (col.headBg && !(skinContrast(col.btnText, col.headBg) >= 3))
     col.btnText = [col.headText, '#ffffff', '#000000'].find(t => t && skinContrast(t, col.headBg) >= 4.5) || col.headText;
+  Object.assign(col, skinTabOn(col));
   const eq = img.eqmain;
   col.eqLine = skinPixel(eq, 115, 294 + 9) || '#f0d020';
   const g = img.gen, p = img.pledit;
@@ -388,11 +396,19 @@ async function skinApply(name) {
   document.body.classList.toggle('sk-gen', !!g && !!cut.gTL);
   document.body.classList.toggle('sk-pl', !!p && !!cut.plTL);
   document.body.classList.toggle('sk-eq', !!eq);
+  document.body.classList.toggle('sk-ownlogo', !LS.get('skinBadge', false));
   skinRefresh();
   LS.set('skin', name);
   // the lyrics take the skin's colours too (unless another lyrics theme was picked)
   if (typeof setLyricsTheme === 'function') { const t = LS.get('lyrTheme', 'green'); setLyricsTheme(t === 'green' ? 'skin' : t, true); }
   if (typeof setChatTheme === 'function') { const t = LS.get('chatTheme') || LS.get('lyrTheme', 'green'); setChatTheme(t === 'green' ? 'skin' : t, true); }
+}
+// Settings > Soranix's logo on skins (off: the skin shows its own). Only the picture changes: a
+// click in that corner still switches the music service
+function setSkinBadge(on) {
+  LS.set('skinBadge', on);
+  document.body.classList.toggle('sk-ownlogo', SKIN.on && !on);
+  showMsg(on ? 'LOGO: SORANIX' : "LOGO: THE SKIN'S OWN", 1500);
 }
 function skinOff(keepName) {
   if (!SKIN.on && !$('#skin-css')) return;
@@ -400,7 +416,7 @@ function skinOff(keepName) {
   const r = document.documentElement.style;
   for (const k of [...r]) if (k.startsWith('--sk-') || k.startsWith('--sc-')) r.removeProperty(k);
   $('#skin-css')?.remove();
-  document.body.classList.remove('skinned', 'sk-gen', 'sk-pl', 'sk-eq', 'sk-smooth');
+  document.body.classList.remove('skinned', 'sk-gen', 'sk-pl', 'sk-eq', 'sk-smooth', 'sk-ownlogo');
   const wasSmooth = SKIN.smooth;
   Object.assign(SKIN, { on: false, name: '', img: {}, url: {}, up: {}, smooth: false, cut: {}, colors: {}, vis: [] });
   if (wasSmooth && !keepName) smoothRedraw();
@@ -636,10 +652,11 @@ body.skinned #w-main.minibar .mini-seek{left:226px;top:4px;right:auto;bottom:aut
 body.skinned #w-main.minibar .mini-seek i{background:none;min-width:3px}
 body.skinned #w-main.minibar .mini-seek i::after{content:"";position:absolute;right:0;top:0;width:3px;height:7px;background:var(--sk-titlebar) -20px -36px no-repeat}
 /* (Soranix's own Up Next and Discord buttons are in the library's header, in the skin's colours) */
-/* the service badge (click: switch Spotify / YouTube Music / SoundCloud / Local) stays Soranix's
-   own logo in the service's colour (green, red, orange, cyan), drawn over the skin's logo corner */
+/* the service badge (click: switch Spotify / YouTube Music / SoundCloud / Local) is the skin's
+   own logo, or Soranix's in the service's colour drawn over it (Settings > Soranix's logo on skins) */
 body.skinned #w-main .badge{left:247px;top:73px}
 body.skinned #w-main .badge::after{display:none}
+body.skinned.sk-ownlogo #w-main #acct.badge{background:none!important;filter:none}
 /* ===== equalizer (eqmain.bmp) ===== */
 body.skinned.sk-eq #w-eqz:not(.shaded) .zoom{background:var(--sk-eqmain) 0 0 no-repeat;border:none;box-shadow:none;height:116px}
 body.skinned.sk-eq #w-eqz .title{position:relative;padding:0;background:var(--sk-eqmain) 0 -134px no-repeat}
@@ -726,6 +743,7 @@ body.skinned .tree .node:hover{background:color-mix(in srgb,var(--sk-c-selBg) 40
 body.skinned .tree .grp{color:var(--sk-c-itemFg)}
 body.skinned .viewhead,body.skinned .viewhead .sub{color:var(--sk-c-winText)}
 body.skinned :is(.win.lib,.win.dlg) .btn,body.skinned .classic:is(#w-eq,#w-qu,#w-vz) .pb{background:var(--sk-c-headBg);color:var(--sk-c-btnText);border-color:var(--sk-c-divider);box-shadow:none}
+body.skinned .win.lib .tabs .btn.on{background:var(--sk-c-tabOnBg);color:var(--sk-c-tabOnText);border-color:var(--sk-c-tabOnText)}
 body.skinned :is(.win.lib,.win.dlg) input{background:var(--sk-c-itemBg);color:var(--sk-c-itemFg);border-color:var(--sk-c-divider)}
 body.skinned :is(.win.lib,.win.dlg) ::-webkit-scrollbar-thumb{background:var(--sk-c-scrollFg)}
 body.skinned :is(.win.lib,.win.dlg) ::-webkit-scrollbar-track{background:var(--sk-c-scrollBg)}

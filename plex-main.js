@@ -12,9 +12,19 @@ const PRODUCT = 'Soranix';
 const VERSION = (() => { try { return require('./package.json').version; } catch { return '1.0.0'; } })();
 let fileFor = async () => { throw new Error('Plex is not connected'); };
 
+// The server's music libraries (its libraries of type "artist") and the one Soranix uses: the
+// one picked in the library window while it's still there, otherwise the first (issue #91)
+function chooseSection(dirs, savedId) {
+  const music = (dirs || []).filter(d => d.type === 'artist');
+  if (!music.length) throw new Error('No Music library was found on this Plex server.');
+  const sections = music.map(d => ({ id: String(d.key), title: d.title || '' }));
+  const keep = sections.find(x => x.id === String(savedId || ''));
+  return { sectionId: (keep || sections[0]).id, sections };
+}
+
 function register(ipcMain, app) {
   const FILE = path.join(app.getPath('userData'), 'plex.json');
-  let login = null; // { base, token, clientId, user, serverName, sectionId }
+  let login = null; // { base, token, clientId, user, serverName, sectionId (the music library used) }
 
   const canLock = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
   function load() {
@@ -83,12 +93,11 @@ function register(ipcMain, app) {
     return r.json();
   }
 
+  // (connecting to the server already in use again keeps the library picked there)
   async function pickMusicSection(base, token, clientId) {
     const j = await call('/library/sections', { base, token, clientId });
-    const dirs = j.MediaContainer?.Directory || [];
-    const music = dirs.filter(d => d.type === 'artist');
-    if (!music.length) throw new Error('No Music library was found on this Plex server.');
-    return { sectionId: String(music[0].key), sectionTitle: music[0].title || 'Music', sections: music.map(d => ({ id: String(d.key), title: d.title })) };
+    const l = load();
+    return chooseSection(j.MediaContainer?.Directory, l?.base === base ? l.sectionId : '');
   }
 
   // ---- data shapes matching Navidrome / SoundCloud
@@ -178,6 +187,25 @@ function register(ipcMain, app) {
 
   const PX_FN = {
     async signedIn() { return !!load(); },
+
+    // The server's music libraries for the library window, the one in use marked; one removed
+    // from the server since is replaced by the first
+    async sections() {
+      const l = load();
+      if (!l) throw new Error('Connect to your Plex server first (library).');
+      const { sectionId, sections } = await pickMusicSection(l.base, l.token, l.clientId);
+      if (sectionId !== l.sectionId) save({ ...l, sectionId });
+      return sections.map(x => ({ ...x, on: x.id === sectionId }));
+    },
+    async setSection(id) {
+      const l = load();
+      if (!l) throw new Error('Connect to your Plex server first (library).');
+      const j = await call('/library/sections');
+      const { sections } = chooseSection(j.MediaContainer?.Directory, '');
+      if (!sections.some(x => x.id === String(id))) throw new Error('That music library is not on this Plex server.');
+      save({ ...l, sectionId: String(id) });
+      return sections.map(x => ({ ...x, on: x.id === String(id) }));
+    },
     async base() { return load()?.base || ''; },
 
     // Manual connection: Server URL + X-Plex-Token
@@ -515,4 +543,4 @@ function register(ipcMain, app) {
   });
 }
 
-module.exports = { register, fileFor: id => fileFor(id) };
+module.exports = { register, chooseSection, fileFor: id => fileFor(id) };

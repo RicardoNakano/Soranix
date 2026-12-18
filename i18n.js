@@ -74,8 +74,8 @@
   function t(source) { return typeof source === 'string' ? lookup(source) : source; }
   function isUserContent(parent) {
     if (parent.closest('[data-no-translate], #grid tr[data-i], .mx-list, .art-rel, .plrow, .upn-row, .mx-song, .mx-list .n, #mx-head, #np-title, #np-artist, #marqtext, #mini-text, #md-name, .lyr-line, .lyr-plain, .chat-line:not(.chat-sys), .art-hname, .art-rel .t, .art-links a')) return true;
-    // the library's list of your own playlists and folders, and the covers on Discover
-    if (parent.closest('.ytcard, .node[data-id^="pl:"], .node[data-id^="ytpl:"], .node[data-id^="mix:"], .node[data-id^="lf:dir:"], .idl-row .a, .lyrs-t, .lyrs-a, .dlg-note b, option:not([value])')) return true;
+    // the library's list of your own playlists, folders and Plex libraries, and the covers on Discover
+    if (parent.closest('.ytcard, .node[data-id^="pl:"], .node[data-id^="ytpl:"], .node[data-id^="mix:"], .node[data-id^="lf:dir:"], .node[data-id^="pxsec:"], .idl-row .a, .lyrs-t, .lyrs-a, .dlg-note b, option:not([value])')) return true;
     if (parent.closest('.art-about') && !parent.closest('.art-about a')) return true;
     if (parent.matches('li') && parent.closest('#art-facts') && !parent.classList.contains('dim')) return true;
     return false;

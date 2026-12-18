@@ -5,8 +5,8 @@
 // through to the desktop and other apps, so the player windows float freely like a
 // classic desktop player. The page is served from http://127.0.0.1:8888/ (the Redirect
 // URI registered with Spotify) by a tiny built-in server, so no Python is needed.
-const { app, BrowserWindow, components, screen, ipcMain, shell, Menu, session, webFrameMain, Notification, Tray, dialog } = require('electron');
-const { PLAYABLE_EXT, UNSUPPORTED_EXT, MIME_BY_EXT, readTags } = require('./local-tags');
+const { app, BrowserWindow, components, screen, ipcMain, shell, Menu, session, webFrameMain, Notification, Tray, dialog, clipboard } = require('electron');
+const { PLAYABLE_EXT, UNSUPPORTED_EXT, MIME_BY_EXT, TAGS_V, readTags } = require('./local-tags');
 const http = require('http');
 const { spawn, execFile, execFileSync } = require('child_process');
 const fs = require('fs');
@@ -73,7 +73,7 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp',
 };
 // only the app's own files are served (never node_modules or anything else in the folder)
-const PUBLIC = new Set(['index.html', 'i18n.js', 'locales/languages.json', 'app.js', 'ytm.js', 'spf.js', 'local.js', 'chat.js', 'navidrome.js', 'plex.js', 'radio.js', 'pandora.js', 'import-dl.js', 'skin.js', 'versions.js', 'style.css', 'smooth.css', 'manifest.json']);
+const PUBLIC = new Set(['index.html', 'i18n.js', 'locales/languages.json', 'app.js', 'search-commands.js', 'ytm.js', 'spf.js', 'local.js', 'chat.js', 'navidrome.js', 'plex.js', 'radio.js', 'pandora.js', 'tunein.js', 'import-dl.js', 'skin.js', 'versions.js', 'style.css', 'smooth.css', 'manifest.json', 'services.js', 'remote.js', 'api.js']);
 const isPublic = rel => PUBLIC.has(rel) || /^icons\/[\w.-]+\.(png|ico|webp)$/.test(rel) || /^vendor\/[\w.-]+\.js$/.test(rel) || /^locales\/[a-z]{2,3}(?:-[a-z0-9]{2,8})*\.json$/i.test(rel);
 // where updates come from (GitHub releases of this repository, nothing else)
 const REPO = 'mixooo/Soranix';
@@ -101,6 +101,17 @@ function openLink(url) {
     if (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'mailto:') return shell.openExternal(u.href);
   } catch {}
   console.log('[security] blocked a link that is not a web address:', String(url).slice(0, 80));
+}
+
+// Spotify's sign-in ends on a bare page of its own, one short line of text, when the developer
+// app doesn't match what Soranix sends: 'redirect' (its Redirect URI isn't exactly Soranix's,
+// often the / at the end missing) or 'client' (no app with that Client ID). null: a real page.
+function spotifyLoginProblem(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 300) return null;
+  if (/redirect[_ ]uri/i.test(t)) return 'redirect';
+  if (/INVALID_CLIENT/.test(t)) return 'client';
+  return null;
 }
 
 let lfServe = null;
@@ -260,6 +271,8 @@ if (IS_LINUX && !process.argv.some(a => /^--ozone-platform(=|$)/.test(a)) && pro
 const PREVIEW = { until: 0, keys: false };
 // what Windows does with helpers and the registry, done the Mac / Linux way
 const PORTED = IS_WIN ? null : require('./mac-linux.js');
+// and what Soranix asks Windows itself for
+const WINDOWS = IS_WIN ? require('./windows-audio.js') : null;
 let win = null;   // the see-through layer that draws every Soranix window
 let host = null;  // small player-sized window: the one the taskbar and Alt-Tab show
 if (IS_WIN) app.setAppUserModelId('Soranix');
@@ -770,6 +783,22 @@ app.whenReady().then(async () => {
     };
     loginWin.webContents.on('will-redirect', finish);
     loginWin.webContents.on('will-navigate', finish);
+    // A mistake in the developer app ends on a bare page of Spotify's: dark text on this window's
+    // dark background, so it couldn't be read (issue #80). One Soranix knows: the pop-up closes
+    // and the library window says what to fix. Any other error page: shown readable.
+    let status = 200;
+    loginWin.webContents.on('did-navigate', (_e, _u, code) => { status = code || 200; });
+    loginWin.webContents.on('did-finish-load', async () => {
+      if (!loginWin || loginWin.isDestroyed()) return;
+      const text = await loginWin.webContents.executeJavaScript('document.body ? document.body.innerText : ""').catch(() => '');
+      const kind = spotifyLoginProblem(text);
+      if (kind && loginWin && !loginWin.isDestroyed()) {
+        loginWin.close();
+        if (win && !win.isDestroyed()) win.webContents.send('login-problem', kind);
+      } else if (status >= 400 && loginWin && !loginWin.isDestroyed()) {
+        loginWin.webContents.insertCSS('html, body { background: #fff !important; color: #000 !important; }').catch(() => {});
+      }
+    });
     // links inside the login page that open new windows (help, sign up) go to the real browser
     loginWin.webContents.setWindowOpenHandler(({ url: u }) => { openLink(u); return { action: 'deny' }; });
     loginWin.on('closed', () => { loginWin = null; });
@@ -862,23 +891,15 @@ app.whenReady().then(async () => {
       if (p.x < wa.x || p.y < wa.y || p.x >= wa.x + wa.width || p.y >= wa.y + wa.height || PREVIEW.keys) PREVIEW.until = Date.now() + 1500;
     }
   }, 40);
-  // Balance: a tiny helper sets the left/right volume of Soranix's own sound in Windows
-  // (the same per-app volume the Windows mixer uses). It quits when Soranix does.
-  let balancer = null;
-  try {
-    const exe = path.join(ROOT, 'helpers', 'balance.exe');
-    if (IS_WIN && fs.existsSync(exe)) {
-      balancer = spawn(exe, [path.parse(process.execPath).name], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-      // the helper says when Alt or the Windows key is held (Alt-Tab / Win+Tab show previews)
-      let buf = '';
-      balancer.stdout.on('data', d => {
-        buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-        for (const l of lines) if (l.startsWith('preview ')) { PREVIEW.keys = l.endsWith('1'); if (PREVIEW.keys) PREVIEW.until = Date.now() + 1500; }
-      });
-      balancer.on('error', () => { balancer = null; });
-      balancer.on('exit', () => { balancer = null; });
-    }
-  } catch { balancer = null; }
+  // Balance and ducking on Windows, and whether a window preview shows (Alt-Tab, Win+Tab, the taskbar)
+  if (WINDOWS) {
+    WINDOWS.start();
+    app.on('will-quit', WINDOWS.stop);
+    try {
+      const showing = WINDOWS.previewWatcher();
+      setInterval(() => { PREVIEW.keys = showing(); if (PREVIEW.keys) PREVIEW.until = Date.now() + 1500; }, 50);
+    } catch (e) { console.warn('[previews]', e.message); }
+  }
   // Settings > Global hotkeys: these work even while another app or a game has the keyboard.
   // Each command takes the first of its key combinations that no other program uses yet.
   // Answers which keys each command got (none: every choice was taken).
@@ -957,15 +978,12 @@ app.whenReady().then(async () => {
   // Settings > Lower music while someone talks: how much quieter (0 = off)
   ipcMain.on('duck', (_e, v) => {
     const n = Math.max(0, Math.min(100, Math.round(+v || 0)));
-    try { balancer?.stdin.write(`duck ${n}\n`); } catch {}
-    PORTED?.setDuck(n);
+    (WINDOWS || PORTED).setDuck(n);
   });
   ipcMain.on('balance', (_e, v) => {
     const n = Math.max(-100, Math.min(100, Math.round(+v || 0)));
-    try { balancer?.stdin.write(`pan ${n}\n`); } catch {}
-    PORTED?.balance(n);
+    (WINDOWS || PORTED).balance(n);
   });
-  app.on('before-quit', () => { try { balancer?.kill(); } catch {} });
 
   // ---- the tray icon (Settings > Close to tray): click = show / hide; right-click = a small menu
   function trayMake() {
@@ -2276,6 +2294,7 @@ app.whenReady().then(async () => {
   const lfPublicRow = (fp, c) => ({
     id: String(c.id), path: fp, dir: path.dirname(fp), file: path.basename(fp),
     title: c.title || path.basename(fp, path.extname(fp)), artist: c.artist || '', album: c.album || '',
+    albumArtist: c.albumArtist || '', disc: c.disc || 0, comp: !!c.comp,
     track: c.track || 0, year: c.year || 0, dur: c.dur || 0, kbps: c.kbps || 0, khz: c.khz || 0,
     fmt: c.fmt || '', playable: !!c.playable, hasCover: !!c.hasCover, hasLyrics: !!c.hasLyrics,
   });
@@ -2297,7 +2316,7 @@ app.whenReady().then(async () => {
       let st;
       try { st = fs.statSync(fp); } catch { continue; }
       let c = LF.cache[fp];
-      if (force || !c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) {
+      if (force || !c || c.mtimeMs !== st.mtimeMs || c.size !== st.size || c.v !== TAGS_V) {
         try {
           const prevId = c?.id || LF.nextId++;
           const meta = readTags(fp, false);
@@ -2580,32 +2599,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('start-link', () => { const l = startLink; startLink = ''; return l; });
   // Settings > Links > Play copied links: a new music link copied in another app (Discord,
   // Telegram, a browser...) shows a Windows notification, and clicking it plays the link.
-  // The clipboard is watched by a tiny helper (helpers/clip.exe), not by Soranix itself:
-  // reading the clipboard waits on whichever app put something there, and a stuck app would
-  // freeze Soranix. Windows tells the helper when the clipboard changes (no polling); it quits
-  // with Soranix.
-  let clipProc = null, clipNote = null;
-  const clipStop = () => { try { clipProc?.kill(); } catch {} clipProc = null; };
-  app.on('will-quit', clipStop);
-  ipcMain.handle('link-watch', (_e, on) => {
-    clipStop();
-    if (PORTED) return PORTED.linkWatch(on, text => { if (win && !win.isDestroyed()) win.webContents.send('link-event', { type: 'copied', text }); });
-    if (!on) return false;
-    const exe = path.join(ROOT, 'helpers', 'clip.exe');
-    if (!fs.existsSync(exe)) return false;
-    clipProc = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    clipProc.on('error', () => { clipProc = null; });
-    let buf = '';
-    clipProc.stdout.on('data', d => {
-      buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-      for (const l of lines) {
-        const t = Buffer.from(l.trim(), 'base64').toString('utf8');
-        if (t && win && !win.isDestroyed()) win.webContents.send('link-event', { type: 'copied', text: t });
-      }
-    });
-    const me = clipProc; clipProc.on('exit', () => { if (clipProc === me) clipProc = null; });
-    return true;
-  });
+  // (link-watch.js reads the clipboard; nothing else is started for it)
+  let clipNote = null;
+  const linkWatch = require('./link-watch').linkWatcher(clipboard);
+  app.on('will-quit', () => linkWatch(false));
+  ipcMain.handle('link-watch', (_e, on) => linkWatch(!!on, text => { if (win && !win.isDestroyed()) win.webContents.send('link-event', { type: 'copied', text }); }));
   ipcMain.handle('link-notify', (_e, title, body, text) => {
     if (!Notification.isSupported()) return false;
     try { clipNote?.close(); } catch {}
@@ -2648,6 +2646,11 @@ app.whenReady().then(async () => {
     return { on: false };
   });
 
+  // Local API (Settings > Local API): its own file
+  require('./api-main').register(ipcMain, app, {
+    page: () => (win && !win.isDestroyed() ? win.webContents : null),
+    copy: text => require('electron').clipboard.writeText(text),
+  });
   // Navidrome / Subsonic server: its own file
   require('./navidrome-main').register(ipcMain, app);
   // Plex Media Server: its own file
@@ -2655,7 +2658,9 @@ app.whenReady().then(async () => {
   // Radio Browser (radio-browser.info): its own file
   require('./radio-main').register(ipcMain, app, { onStream: allowRadioSound });
   // Pandora: its own file
-  require('./pandora-main').register(ipcMain, app);
+  require('./pandora-main').register(ipcMain, app, { onStream: allowRadioSound });   // (its songs: the equalizer's sound too)
+  // TuneIn radio: its own file
+  require('./tunein-main').register(ipcMain, app, { onStream: allowRadioSound });   // (its stations: the equalizer's sound too)
   ipcMain.handle('scapi', async (_e, fn, args) => {
     if (!Object.hasOwn(SC_FN, fn)) throw new Error('unknown SoundCloud call');
     return SC_FN[fn](...(Array.isArray(args) ? args : []));

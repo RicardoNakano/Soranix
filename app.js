@@ -48,6 +48,7 @@ const saveNow = () => { LS.set('plSrc', S.src); LS.set('plLib', S.src === 'lib' 
 /* play a list from the library (or Discover, a menu...): it plays as it is, and the playlist
    window keeps your own songs */
 function playList(tracks, i = 0) {
+  if (typeof remoteNote === 'function') remoteNote(tracks, i);   // (remote.js: Recent, for the car)
   S.src = 'lib'; S.lib = tracks.filter(t => t && t.type === 'track').map(t => ({ ...t }));
   RADIO.on = false; saveNow(); renderPL(false);
   return playIndex(Math.max(0, i));
@@ -258,7 +259,7 @@ function initPlayer() {
   if (S.player) return;
   const p = new Spotify.Player({ name: 'Soranix', getOAuthToken: cb => getToken().then(cb).catch(() => {}), volume: S.vol / 100 });
   S.player = p;
-  p.addListener('ready', ({ device_id }) => { S.deviceId = device_id; showMsg('SORANIX READY - PRESS PLAY', 2500); switchDone('Spotify'); mixResume(); });
+  p.addListener('ready', ({ device_id }) => { S.deviceId = device_id; showMsg('SORANIX READY - PRESS PLAY', 2500); switchDone('Spotify'); mixResume(); if (typeof remoteResume === 'function') remoteResume(); });
   p.addListener('not_ready', () => { S.deviceId = null; showMsg('PLAYER WENT OFFLINE', 2500); });
   p.addListener('initialization_error', ({ message }) => playerError('This browser cannot play Spotify audio (' + message + '). Use Chrome, Edge or Firefox.'));
   p.addListener('authentication_error', ({ message }) => playerError('Spotify rejected the login: ' + message));
@@ -268,6 +269,8 @@ function initPlayer() {
   let errs = [];
   p.addListener('playback_error', ({ message }) => {
     console.log('[sdk] playback_error', message);
+    // (pausing with nothing loaded, as switching to another service does: nothing went wrong)
+    if (/no list was loaded/i.test(message || '')) return;
     const now = Date.now(); errs = errs.filter(t => now - t < 15000); errs.push(now);
     if (errs.length >= 2) {
       errs = [];
@@ -377,7 +380,7 @@ const T = {
   },
   prev() {
     if (!ready()) return;
-    if (S.track && curPos() > 3000) return S.player.seek(0);
+    if (S.track && S.dur > 0 && curPos() > 3000) return S.player.seek(0);
     const i = plIndexOfCurrent();
     if (i > 0 && !S.shuffle) return playIndex(i - 1);
     S.player.previousTrack();
@@ -423,6 +426,7 @@ function setupMain() {
   // the logo shows / hides the Spotify library window
   // the logo: in the desktop app, a switch between Spotify and YouTube Music; in a browser, the library
   $('#acct').onclick = () => (window.desktop?.ytm ? serviceSwitch() : showWin('lib', !isShown('lib')));
+  $('#acct').addEventListener('contextmenu', e => { if (window.desktop?.ytm) serviceTicks(e); });
   $('#timecv').onclick = () => { S.remaining = !S.remaining; LS.set('remaining', S.remaining); };
   // single click: next mini visualizer style (bars / scope / off); double click: MilkDrop.
   // The single click waits a moment so a double click doesn't also change the style.
@@ -892,9 +896,9 @@ function toggleMyLists(on = !isShown('mx')) {
 function renderMyLists() {
   const box = $('#mx-lists'); if (!box) return;
   box.innerHTML = MIX.lists.length ? MIX.lists.map(l => {
-    const n = { sp: 0, yt: 0, sc: 0, lf: 0, nd: 0, px: 0, rb: 0, pd: 0 }; l.songs.forEach(s => n[svcOfRow(s)]++);
+    const n = { sp: 0, yt: 0, sc: 0, lf: 0, nd: 0, px: 0, rb: 0, pd: 0, ti: 0 }; l.songs.forEach(s => n[svcOfRow(s)]++);
     return `<div class="mx-list${l.id === MXV.sel ? ' sel' : ''}" data-id="${esc(l.id)}" title="${esc(l.name)}">` +
-      `<span class="n">${esc(l.name)}</span><span class="c"><b class="svc-sp" title="Spotify songs">${n.sp}</b> <b class="svc-yt" title="YouTube Music songs">${n.yt}</b> <b class="svc-sc" title="SoundCloud songs">${n.sc}</b> <b class="svc-lf" title="Local songs">${n.lf}</b>${n.nd ? ` <b class="svc-nd" title="Navidrome songs">${n.nd}</b>` : ''}${n.px ? ` <b class="svc-px" title="Plex songs">${n.px}</b>` : ''}${n.rb ? ` <b class="svc-rb" title="Radio stations">${n.rb}</b>` : ''}${n.pd ? ` <b class="svc-pd" title="Pandora songs">${n.pd}</b>` : ''}</span></div>`;
+      `<span class="n">${esc(l.name)}</span><span class="c"><b class="svc-sp" title="Spotify songs">${n.sp}</b> <b class="svc-yt" title="YouTube Music songs">${n.yt}</b> <b class="svc-sc" title="SoundCloud songs">${n.sc}</b> <b class="svc-lf" title="Local songs">${n.lf}</b>${n.nd ? ` <b class="svc-nd" title="Navidrome songs">${n.nd}</b>` : ''}${n.px ? ` <b class="svc-px" title="Plex songs">${n.px}</b>` : ''}${n.rb ? ` <b class="svc-rb" title="Radio stations">${n.rb}</b>` : ''}${n.pd ? ` <b class="svc-pd" title="Pandora songs">${n.pd}</b>` : ''}${n.ti ? ` <b class="svc-ti" title="TuneIn stations">${n.ti}</b>` : ''}</span></div>`;
   }).join('') : '<div class="mx-empty">No lists yet.<br>Press New, or Save playlist window.</div>';
   const l = mixById(MXV.sel);
   $('#mx-head').textContent = l ? `${l.name}  \u00B7  ${songs(l.songs.length)}` : '';
@@ -1028,6 +1032,7 @@ function setupLib() {
   $('#cid').onkeydown = e => { if (e.key === 'Enter') login(); };
   // Liked Songs / a playlist open: search inside it; anywhere else: search all of Spotify
   $('#b-search').onclick = () => doSearch();
+  $('#b-searchcmd').onclick = searchCmdMenu;
   $('#q').onkeydown = e => {
     if (e.key === 'Enter') { const lk = parseMusicLink($('#q').value); if (lk && /^\s*(https?:\/\/|spotify:)/i.test($('#q').value)) { $('#q').value = ''; playLink(lk); } else doSearch(); }
     else if (e.key === 'Escape' && listSearchable(L.view)) { $('#q').value = ''; filterView(''); }
@@ -1084,6 +1089,12 @@ function showLogin(reason) {
   showWin('lib', true);
 }
 function loginError(t) { $('#loginerr').textContent = t || ''; }
+// Spotify Premium's pop-up ended on Spotify's error page (main.js reads it): what to fix
+const loginProblemText = kind => {
+  if (kind === 'redirect') return 'Spotify refused the Redirect URI. In your app on developer.spotify.com, set it to exactly http://127.0.0.1:8888/ (with the / at the end), save, then click Connect again.';
+  return 'Spotify does not know this Client ID. Copy it again from your app\'s Settings on developer.spotify.com, then click Connect again.';
+};
+window.desktop?.onLoginProblem?.(kind => showLogin(loginProblemText(kind)));
 function libStatus(t) { $('#libstatus').textContent = t || ''; }
 
 async function onConnected() {
@@ -1281,6 +1292,7 @@ function renderTree() {
   if (typeof locOn === 'function' && locOn()) return lfRenderTree();
   if (YT.on) return ytRenderTree();
   const nodes = filteredNodes() || [
+    ...sxTreeNodes(),
     ['grp', 'Find music'], ['search', 'Search Spotify'], ['discover', 'Discover new music'], ['pdiscover', 'Discover podcasts'],
     ['grp', 'Your library'], ['liked', 'Liked Songs'], ['recent', 'Recently Played'], ['toptracks', 'Your Top Songs'], ['topartists', 'Your Top Artists'], ['savedalbums', 'Saved Albums'],
     ['grp', 'Playlists' + (S.playlists.length ? ` (${S.playlists.length})` : '')],
@@ -1315,7 +1327,7 @@ function renderView() {
     `<div>${esc(v.title || '')}${v.sub ? `<div class="sub">${esc(v.sub)}</div>` : ''}</div>` +
     (v.actions || []).map((a, i) => `<button class="btn sm" data-a="${i}">${esc(a[0])}</button>`).join('') +
     // download every song of this list into a folder named after it (import-dl.js; hidden for local-only lists)
-    (window.desktop?.dl && !(typeof locOn === 'function' && locOn()) && v.kind !== 'cards' && v.rows?.some(r => r?.type === 'track' && svcOfRow(r) !== 'lf') ? `<button class="np-dl lib-dl" id="lib-dl" title="Download all the songs in this list into a folder named after it">&#x2913;</button>` : '') +
+    (window.desktop?.dl && !(typeof locOn === 'function' && locOn()) && v.kind !== 'cards' && v.rows?.some(r => r?.type === 'track' && !['lf', 'ti'].includes(svcOfRow(r))) ? `<button class="np-dl lib-dl" id="lib-dl" title="Download all the songs in this list into a folder named after it">&#x2913;</button>` : '') +
     `<button class="btn sm yellow lyr-btn" id="lyr-open" title="Cover art and lyrics for the playing song">Now Playing</button>`;
   $$('#viewhead button[data-a]').forEach(b => b.onclick = () => v.actions[+b.dataset.a][1]());
   $('#lyr-open').onclick = () => toggleLyrics();
@@ -1323,6 +1335,9 @@ function renderView() {
   // a grid of covers instead of the table (YouTube Music's Discover)
   const cardsMode = v.kind === 'cards';
   if (!cardsMode) $('#lib-newmix').style.display = 'none';
+  // (a view with an order to choose, Pandora's Discover: one button at the bottom, the order now)
+  $('#lib-sort').style.display = v.sort ? '' : 'none';
+  if (v.sort) { $('#lib-sort').textContent = v.sort.label(); $('#lib-sort').onclick = v.sort.next; }
   $('#grid').style.display = cardsMode ? 'none' : '';
   let cards = $('#cards');
   if (!cards) { cards = document.createElement('div'); cards.id = 'cards'; cards.className = 'ytcards'; $('.tablewrap').appendChild(cards); }
@@ -1333,7 +1348,9 @@ function renderView() {
         const wide = r.type === 'track' && r.mvt && r.mvt !== 'MUSIC_VIDEO_TYPE_ATV';   // videos: 16:9
         const sub = r.type === 'track' ? r.artist : r.artist || r.owner || r.genres || '';
         return `<div class="ytcard${wide ? ' wide' : ''}" data-i="${i}"${r.type === 'track' ? ' draggable="true"' : ''} title="${esc(r.name)}${sub ? ' - ' + esc(sub) : ''}">` +
-          `<div class="art">${r.imgLarge || r.img ? `<img src="${esc(r.imgLarge || r.img)}" alt="" loading="lazy">` : ''}</div>` +
+          (r.tile ? `<div class="art tile" style="--tc:${esc(r.tile.color)}">${r.tile.logo ? `<img src="${esc(r.tile.logo)}" alt="">` : ''}<span>${esc(r.tile.name)}</span></div>`
+            : r.collage ? `<div class="art collage">${r.collage.map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`
+            : `<div class="art">${r.imgLarge || r.img ? `<img src="${esc(r.imgLarge || r.img)}" alt="" loading="lazy">` : ''}</div>`) +
           `<div class="t">${esc(r.name)}</div><div class="s">${esc(sub)}</div></div>`;
       }).join('');
     cards.onclick = e => {
@@ -1381,6 +1398,8 @@ async function loadPaged(v, url, map, pick = j => j) {
   try {
     const j = pick(await api(url, { cache: v.cache }));
     view.rows = (j.items || []).map((it, i) => map(it, (j.offset || 0) + i)).filter(Boolean); view.next = j.next;
+    if (j.unused?.length) view.sub = SEARCHCMD.NOTE;
+    if (v.search && !view.rows.length && view.next) view.empty = 'Nothing in the first results. Press More to look further.';
   } catch (e) { view.rows = []; view.empty = 'Error: ' + e.message; }
   view.loading = false;
   if (L.view === view) renderView();
@@ -1419,6 +1438,7 @@ async function loadMore() {
 }
 
 async function openNode(id) {
+  if (id === 'sxfav' || id === 'sxrecent') return openSxList(id);
   if (id === 'mixnew') { const l = await mixNew(); if (l) mixOpen(l.id); return; }
   if (id.startsWith('mix:')) { L.node = id; renderTree(); return mixOpen(id.slice(4)); }
   if (typeof locOn === 'function' && locOn()) return lfOpenNode(id);
@@ -1617,31 +1637,61 @@ function runSearch(q, push = true) {
   L.q = q; L.node = 'search'; renderTree();
   const types = { track: 'Songs', artist: 'Artists', album: 'Albums', playlist: 'Playlists', show: 'Podcasts' };
   if (!types[L.tab]) L.tab = 'track';
+  if (push && SEARCHCMD.parse(q).cmds.some(c => c.name === 'tag')) L.tab = 'album';   // (tag:new and tag:hipster are for albums)
   const map = { track: t => mapTrack(t), artist: mapArtist, album: mapAlbum, playlist: mapPlaylist, show: mapShow }[L.tab];
   if (!push && L.view) L.view = null;
   return loadPaged({
     kind: L.tab, title: `Search: ${q}`, sub: types[L.tab], tabs: Object.entries(types), cache: DAY, search: true,
-  }, `/search?q=${encodeURIComponent(q)}&type=${L.tab}&limit=25${L.tab === 'show' ? '&market=from_token' : ''}`, map, j => j[L.tab + 's'] || { items: [] });
+  }, `/search?q=${encodeURIComponent(SEARCHCMD.forSpotify(q))}&type=${L.tab}&limit=25${L.tab === 'show' ? '&market=from_token' : ''}`, map, j => j[L.tab + 's'] || { items: [] });
 }
 /* Discover new music: shown as a grid of covers. The last mix is kept, so opening it again (and
    at start, where it opens first) costs no requests; New mix makes a fresh one (4 searches). */
+/* Discover from your artists: artists related to a few of your top artists (Deezer's public list:
+   Spotify no longer gives apps genres or related artists), your own top artists left out, a few
+   songs each found on Spotify, no artist twice in a row. deps: relatedArtists, songsBy (cached a
+   week), pick (random choice), spread (spreadArtists). */
+async function discoverFromArtists(topNames, { relatedArtists, songsBy, shuffle, spread }, seeds = 3, artists = 8, each = 3) {
+  const mine = new Set(topNames.map(norm));
+  const from = shuffle(topNames.slice()).slice(0, seeds);
+  const related = [...new Set((await Promise.all(from.map(n => relatedArtists(n).catch(() => [])))).flat())]
+    .filter(n => !mine.has(norm(n)));
+  const picked = shuffle(related).slice(0, artists);
+  const odd = t => /\b(karaoke|instrumental|a ?cappella|acapella|originally performed|in the style of|tribute to|backing track)\b/i.test(`${t.name} ${t.album || ''}`);
+  const songs = (await Promise.all(picked.map(n => songsBy(n).catch(() => []))))
+    .flatMap(rows => shuffle(rows.filter(t => !odd(t))).slice(0, each));
+  return { from, artists: picked, rows: spread(songs) };
+}
 async function openDiscover(fresh = false) {
   const base = { node: 'discover', kind: 'cards', newMix: true, empty: 'Nothing found this time. Press New mix.' };
   const kept = !fresh && await DB.get('discoverMix');
-  if (kept?.rows?.length) { setView({ ...base, title: kept.title, sub: kept.sub, rows: kept.rows.slice(), savedAt: kept.at }); return discoverMore(L.view, kept.more); }
+  // (a mix is kept for a day: then a fresh one; New mix any time)
+  if (kept?.rows?.length && Date.now() - kept.at < 864e5) { setView({ ...base, title: kept.title, sub: kept.sub, rows: kept.rows.slice(), savedAt: kept.at }); return discoverMore(L.view, kept.more); }
   setView({ ...base, title: 'Discover new music', rows: [], loading: true });
   const view = L.view;
   const known = new Set(); let genres = [];
   // your top artists barely change: keep them for a day instead of asking every mix
   let top = await DB.get('topArtists');
-  if (!top || Date.now() - top.at > 24 * 3600000) {
+  if (!top || !top.names || Date.now() - top.at > 24 * 3600000) {
     try {
       const j = await api('/me/top/artists?limit=50&time_range=medium_term');
-      top = { at: Date.now(), ids: j.items.map(a => a.id), genres: j.items.flatMap(a => a.genres || []) };
+      top = { at: Date.now(), ids: j.items.map(a => a.id), names: j.items.map(a => a.name), genres: j.items.flatMap(a => a.genres || []) };
       DB.set('topArtists', top);
     } catch {}
   }
   if (top) { top.ids.forEach(id => known.add(id)); genres = top.genres.slice(); }
+  // first: artists like yours (Spotify's genres are mostly empty now); a random genre only if that finds nothing
+  if (top?.names?.length) {
+    const d = await discoverFromArtists(top.names, { relatedArtists, songsBy, shuffle: shuffleArr, spread: l => spreadArtists(l) });
+    if (d.rows.length) {
+      view.rows = d.rows.filter(t => !(t.artists || []).some(a => known.has(a.id)));
+      view.title = 'Discover: artists like ' + d.from.slice(0, 2).join(', ');
+      view.sub = 'Artists like ones you listen to (' + d.artists.slice(0, 4).join(', ') + (d.artists.length > 4 ? '...' : '') + '). New mix for others.';
+      if (view.rows.length) DB.set('discoverMix', { at: Date.now(), title: view.title, sub: view.sub, rows: view.rows, more: null });
+      view.loading = false;
+      if (L.view === view) renderView();
+      return;
+    }
+  }
   const fallback = !genres.length;
   if (fallback) genres = ['indie', 'alternative', 'hip hop', 'electronic', 'r&b', 'soul', 'house', 'jazz', 'rock', 'afrobeats', 'lo-fi', 'funk'];
   const g = genres[Math.floor(Math.random() * genres.length)];
@@ -1944,10 +1994,18 @@ function reportShape() {
 }
 // cheap check a few times a second (windows move, menus open, dialogs appear, sizes change)
 if (window.desktop) setInterval(() => { if (!S.layerHidden) reportShape(); }, 150);
+/* A window's place, to save. A closed window isn't drawn, so its offsetLeft / offsetTop are 0:
+   it keeps the place it was given (style.left / top), or the one saved before. */
+function winPos(el, before) {
+  if (el.getClientRects().length) return [el.offsetLeft, el.offsetTop];
+  const x = parseFloat(el.style.left), y = parseFloat(el.style.top);
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : before;
+}
 function savePos() {
+  const before = LS.get('pos', {});
   LS.set('pos', Object.fromEntries(WINS.map(k => {
     const el = winEl(k), saved = k === 'md' && MD.fullscreen?.saved;
-    return [k, saved ? [parseFloat(saved.left) || 0, parseFloat(saved.top) || 0] : [el.offsetLeft, el.offsetTop]];
+    return [k, saved ? [parseFloat(saved.left) || 0, parseFloat(saved.top) || 0] : winPos(el, before[k])];
   })));
   reportPlayer();
 }
@@ -2040,7 +2098,9 @@ function setupWindows() {
 }
 
 /* ------------------------------------------------------------------ classic popup menus
-   item: '-' | [label, fn] | { label, fn, key, sub: [...] | () => [...], disabled, check } */
+   item: '-' | [label, fn] | { label, fn, key, sub: [...] | () => [...], disabled, check }
+   keep: a click leaves the menu open, so several can be ticked (check is a function then) */
+const isTicked = it => (typeof it.check === 'function' ? it.check() : it.check);
 let MENU = null; // { stack: [{ el, items }] }
 const normItem = it => it === '-' ? it : Array.isArray(it) ? { label: it[0], fn: it[1] } : it;
 function closeMenus(depth = 0) {
@@ -2062,7 +2122,7 @@ function showMenuLevel(items, x, y, depth, parentRect) {
   el.className = 'menu';
   el.innerHTML = items.map((it, i) => it === '-' ? '<hr>' :
     `<div class="mi${it.disabled ? ' dis' : ''}${it.sub ? ' has-sub' : ''}" data-i="${i}">` +
-    `<span class="ck">${it.check ? '✓' : ''}</span><span class="lb">${esc(window.I18n?.t(it.label) || it.label)}</span>` +
+    `<span class="ck">${isTicked(it) ?'✓' : ''}</span><span class="lb">${esc(window.I18n?.t(it.label) || it.label)}</span>` +
     `<span class="ky">${esc(it.key || '')}</span><span class="ar">${it.sub ? '▶' : ''}</span></div>`).join('');
   $('#desktop').appendChild(el);
   el.style.display = 'block';
@@ -2096,6 +2156,11 @@ function showMenuLevel(items, x, y, depth, parentRect) {
     const it = items[+d.dataset.i];
     if (it.disabled) return;
     if (it.sub) { closeMenus(depth + 1); MENU.stack.length = depth + 1; openSub(it, d, depth); return; }
+    if (it.keep) {
+      it.fn?.();
+      $$('.mi', el).forEach(n => { $('.ck', n).textContent = isTicked(items[+n.dataset.i]) ? '✓' : ''; });
+      return;
+    }
     closeMenus(); it.fn?.();
   });
 }
@@ -2308,6 +2373,9 @@ async function songMenu(e, tracks, src) {
     { label: 'Add to queue', key: 'Q', fn: () => addToQueue(tracks) },
     src.from !== 'pl' && { label: 'Add to Soranix playlist', key: 'E', fn: () => { const n = plAdd(tracks, false); showMsg(`ADDED ${songs(n).toUpperCase()} TO PLAYLIST`); } },
     { label: 'Add to My playlists', key: 'M', sub: () => mixMenu(tracks) },
+    // (a radio station: kept as one; the song playing: the list or station it's playing from)
+    one && sxItemOf(one) ? { label: 'Add station to Favorites', fn: () => sxFavorite(sxItemOf(one)) }
+      : src.from === 'now' && sxPlaying() && sxFavItem(sxPlaying()) && { label: `Add "${sxPlaying().name}" to Favorites`, fn: () => sxFavorite(sxPlaying()) },
     one && svcOfRow(one) === 'lf' && { label: 'Show in folder', fn: () => window.desktop?.lf?.('show-in-folder', one.id), _svc: true },
     src.from === 'lib' && L.view?.mixId && { label: 'Remove from this mixed playlist', key: 'Del', fn: () => mixRemove(mixById(L.view.mixId), tracks) },
     src.from === 'lib' && L.view?.mixId && one && { label: 'Move up', fn: () => mixMove(mixById(L.view.mixId), one, -1) },
@@ -2355,6 +2423,7 @@ function containerMenu(e, r) {
     { label: 'Open', key: 'Enter', fn: () => activateRow(L.view.rows.indexOf(r)) },
     r.type !== 'artist' && { label: 'Play', fn: () => { L.sel = new Set([L.view.rows.indexOf(r)]); libSend(true); } },
     r.type !== 'artist' && { label: 'Add to Soranix playlist', key: 'E', fn: () => { L.sel = new Set([L.view.rows.indexOf(r)]); libSend(false); } },
+    sxFavItem(sxItemOf(r)),
     '-',
     { label: 'Share', key: 'S', sub: [
       { label: 'Copy link', fn: () => copyText(`https://open.spotify.com/${r.type}/${r.id}`, 'LINK') },
@@ -2459,6 +2528,7 @@ function settingsItems() {
   return [
     { label: 'Language: ' + currentLanguageName, sub: async () => { await window.I18n?.ready; return (window.I18n?.languages || [{ code: 'en', name: 'English' }]).map(x => ({ label: x.name, check: window.I18n?.language === x.code, fn: async () => { await window.I18n?.setLanguage(x.code); closeMenus(); showMsg(window.I18n?.t('Language changed to ' + x.name) || ('Language changed to ' + x.name), 1800); } })); } },
     { label: 'Music service: ' + (YT.on ? W().name : 'Spotify'), sub: serviceMenu },
+    ...(sxOn() ? [{ label: 'Favorites', sub: sxSettingsItems }] : []),
     { label: 'Discord activity...', fn: discordSettings },
     { label: 'Last.fm' + (lfOn() ? ' (scrobbling)' : ''), sub: lastfmItems },
     { label: 'Spotify mode: ' + (typeof spfOn === 'function' && spfOn() ? 'Free (YouTube Music audio)' : 'Premium (Client ID)'), disabled: !window.desktop?.spw || YT.on, sub: () => [
@@ -2483,7 +2553,9 @@ function settingsItems() {
     { label: 'Sound output' + (LS.get('audioOut', '') ? ': ' + LS.get('audioOut', '') : ': system default'), disabled: !window.desktop?.audioOut, sub: audioOutItems },
     { label: 'Startup sound' + (LS.get('startSound', false) && LS.get('startSoundName', '') ? ': ' + LS.get('startSoundName', '') : ': off'), disabled: !window.desktop?.startupSound, sub: startupSoundItems },
     { label: `Global hotkeys (${keyName(GK.got.toggle) || 'Ctrl+Alt+Space'}, Ctrl+Alt+arrows), also in games`, check: LS.get('globalKeys', false), disabled: !window.desktop?.globalKeys, fn: () => setGlobalKeys(!LS.get('globalKeys', false)) },
+    { label: 'Local API (for scripts and home automation)', disabled: !window.desktop?.api, sub: apiItems },
     { label: 'Song covers in the library lists', check: rowArt(), fn: () => setRowArt(!rowArt()) },
+    { label: "Soranix's logo on skins (off: the skin's own logo)", check: LS.get('skinBadge', false), disabled: !SKIN.on, fn: () => setSkinBadge(!LS.get('skinBadge', false)) },
     { label: 'Lyrics on the MilkDrop visualizer', check: VL.on, fn: () => setVisLyrics(!VL.on) },
     ...(YT.on ? [{ label: 'Comments on the MilkDrop visualizer', check: typeof CHAT !== 'undefined' && CHAT.mdOn, fn: () => typeof setMdComments === 'function' && setMdComments(!CHAT.mdOn) }] : []),
     { label: 'Lower music while someone talks (Discord, TeamSpeak...)', disabled: !window.desktop?.setDuck, sub: () =>
@@ -2546,7 +2618,7 @@ function setupKeys() {
     const map = { z: T.prev, x: T.play, c: T.pause, v: T.stop, b: T.next, s: T.shuffle, r: T.repeat, l: T.eject };
     if (map[k]) { map[k](); e.preventDefault(); return; }
     if (k === 'arrowleft' || k === 'arrowright') {
-      if (S.track && S.player) { const ms = Math.max(0, Math.min(S.dur, curPos() + (k === 'arrowleft' ? -5000 : 5000))); S.player.seek(ms); S.pos = ms; S.ts = performance.now(); showMsg('SEEK: ' + fmt(ms)); }
+      if (S.track && S.player && S.dur > 0) { const ms = Math.max(0, Math.min(S.dur, curPos() + (k === 'arrowleft' ? -5000 : 5000))); S.player.seek(ms); S.pos = ms; S.ts = performance.now(); showMsg('SEEK: ' + fmt(ms)); }
       e.preventDefault();
     }
     if (k === 'arrowup' || k === 'arrowdown') {
@@ -2566,7 +2638,7 @@ function reveal() {
 }
 setTimeout(reveal, 3000);   // whatever happens, never stay invisible
 async function boot() {
-  setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupVisualizer(); setupEq(); setupReorder(); setupMini(); setupMyLists();
+  setupPixelText(); setupWindows(); setupMain(); setupUpNext(); setupPL(); setupLib(); setupKeys(); setupContextMenus(); setupLyrics(); setupNowPlaying(); setupPlaylistMenus(); setupSxMenus(); setupArtistWindow(); setupMilkdrop(); setupQueueWin(); setupVisualizer(); setupEq(); setupReorder(); setupMini(); setupMyLists();
   renderStatus();
   skinStart();   // the skin you wear (main menu > Skins): before Choose your music, so it wears it too
   songExtrasStart();   // Settings > Song on the taskbar button / Song popup
@@ -2678,6 +2750,7 @@ function lyrLookup(t, info) {
   const smart = lyrSmartOn(), pk = key + (smart ? ' smart' : '');
   if (LYR_PENDING.has(pk)) return LYR_PENDING.get(pk);
   const p = (async () => {
+    if (typeof tiLive === 'function' && tiLive(t)) return null;   // (a live TuneIn station: no lyrics to find)
     const pick = LS.get('lyrPicks', {})[key];
     if (pick) {
       let j = (await DB.get('lyrpick:' + pick.id))?.v || null;
@@ -3523,8 +3596,9 @@ function renderNowInfo() {
   $('#np-art').title = t?.album?.name || '';
 }
 function setupNowPlaying() {
-  // it was open: open it again (after switching between Spotify and YouTube Music, or a restart)
-  if (LS.get('shown', {}).lyr) { winEl('lyr').classList.add('hidden'); setTimeout(() => toggleLyrics(true), 0); }
+  // it was open: open it again (after switching between Spotify and YouTube Music, or a restart),
+  // once the monitors are known, like the queue, visualizer and EQ
+  if (LS.get('shown', {}).lyr) { winEl('lyr').classList.add('hidden'); Promise.race([S.displaysReady, sleep(1500)]).then(() => toggleLyrics(true)); }
   $('#np-cover').onclick = () => npToggle('cover');
   $('#np-lyr').onclick = () => npToggle('lyrics');
   $('#np-video').onclick = () => npToggle('video');
@@ -3636,6 +3710,7 @@ function playlistMenu(e, p) {
         .map(x => ({ label: x.name, fn: async () => { const t = await playlistTracks(p); if (t.length) addToPlaylist(t, x); } })),
     ] },
     { label: PINS.has(p.id) ? 'Unpin playlist' : 'Pin playlist', fn: () => togglePin(p) },
+    sxFavItem(sxItemOf({ ...p, type: 'playlist' })),
     window.desktop?.dl && { label: 'Download...', disabled: !canList, fn: async () => { const t = await playlistTracks(p); if (t.length) downloadSongs(t, p.name); } },
     '-',
     { label: 'Share', key: 'S', sub: [
@@ -3645,6 +3720,134 @@ function playlistMenu(e, p) {
   ].filter(Boolean);
   if (!canList) libStatus(noList + '. Play still works.');
   openMenu(e, items);
+}
+/* ------------------------------------------------------------------ Favorites and Recent, across services (remote.js)
+   Add to Favorites keeps a playlist, album, liked list or radio station of any service; Recent is
+   what you played (the list or station, not each song). Both open at the top of every library as
+   covers; a click plays it, switching service first when it's another one's. The car (Android
+   Auto) shows the same lists. A favorite opens fresh each time (a playlist's songs as they are now). */
+const SX_KIND = { liked: 'liked list', playlist: 'playlist', album: 'album', station: 'station', artist: 'artist', podcast: 'podcast', view: 'list' };
+const sxOn = () => typeof remoteCommand === 'function';
+const sxSvcName = k => window.SxServices?.serviceInfo(k)?.name || k;
+const sxTreeNodes = () => (sxOn() ? [['grp', 'Across your services'], ['sxfav', 'Favorites'], ['sxrecent', 'Recent']] : []);
+// no cover of its own (a liked list) and no songs' covers yet: Soranix's badge in the service's
+// colour (as the player's logo; drawn once and kept: redLogoUrl), Spotify's in its own green
+const sxLogo = svc => new Promise(res => (svc !== 'spotify' && typeof WEB === 'object' && WEB[svc] && typeof redLogoUrl === 'function' ? redLogoUrl(res, svc) : res('icons/badge.png')));
+const sxColor = svc => (svc === 'spotify' ? '#1DB954' : (typeof WEB === 'object' && WEB[svc]?.logoColor) || '#33FF33');
+// what's kept, as library cards: its own cover, else its songs' covers (four: a 2x2 collage; fewer:
+// the first), else a tile: a small Soranix icon in the service's colour and its name (logos:
+// service -> the icon)
+const sxCards = (items, logos = {}) => items.map(it => {
+  const covers = it.covers || [], img = it.img || (covers.length && covers.length < 4 ? covers[0] : '');
+  return { type: 'sx', id: it.key, uri: 'sx:' + it.key, name: it.name || sxSvcName(it.svc), artist: sxSvcName(it.svc) + ' · ' + (SX_KIND[it.kind] || it.kind),
+    img, imgLarge: img, ...(!img && covers.length >= 4 ? { collage: covers.slice(0, 4) } : {}),
+    ...(!img && !covers.length ? { tile: { name: sxSvcName(it.svc), color: sxColor(it.svc), logo: logos[it.svc] || '' } } : {}), sx: it };
+});
+// a library row (or one of Spotify's playlists) as something to keep; null when it can't be
+function sxItemOf(r) {
+  if (!r) return null;
+  const svc = YT.on ? YT.svc : 'spotify', img = r.imgLarge || r.img || '', row = svcOfRow(r);
+  if (r.type === 'track') return row === 'rb' || row === 'ti' ? { svc: ROW_SVC[row], kind: 'station', id: String(r.id), name: r.name, img } : null;
+  if (r.type === 'album') return { svc, kind: 'album', id: String(r.id), name: r.name, sub: r.artist || '', img };
+  if (r.type === 'playlist') return { svc, kind: 'playlist', id: String(r.id), name: r.name, sub: r.owner || '', img };
+  return null;
+}
+const sxError = (r, it) => ({
+  not_set_up: `${sxSvcName(it.svc)} is not set up here`, nothing_to_play: 'Nothing to play there',
+  player_not_ready: 'The player is still starting - try again in a second', could_not_load: `Could not load ${it.name}: ${r.message}`,
+}[r.error] || 'Could not play it: ' + r.error).toUpperCase();
+async function sxPlay(it) {
+  const r = await remoteCommand('play_item', { item: it, start: it.index || 0 });
+  if (r.switching) showMsg(`SWITCHING TO ${sxSvcName(it.svc).toUpperCase()}...`, 3000);
+  else if (r.error) showMsg(sxError(r, it), 4000);
+}
+async function sxFavorite(it) {
+  const r = await remoteCommand('favorite', it);
+  showMsg(r.error ? 'COULD NOT ADD TO FAVORITES' : `ADDED ${String(it.name || '').toUpperCase()} TO FAVORITES`, 2000);
+  if (L.view?.node === 'sxfav') openSxList('sxfav', false);
+}
+const sxFavItem = it => it && sxOn() && { label: 'Add to Favorites', fn: () => sxFavorite(it) };
+// the list (or station) playing now, as Recent has it: what the player's own menu adds
+function sxPlaying() {
+  try { const it = JSON.parse(localStorage.getItem('sxRecent') || '[]')[0]; return it && it.svc === (YT.on ? YT.svc : 'spotify') ? it : null; } catch { return null; }
+}
+async function openSxList(id, push = true) {
+  const fav = id === 'sxfav';
+  L.node = id; renderTree();
+  const view = { node: id, kind: 'cards', title: fav ? 'Favorites' : 'Recent', sub: 'All your services', rows: [], loading: true, onCard: r => sxPlay(r.sx) };
+  setView(view, push);
+  const r = await remoteCommand(fav ? 'favorites' : 'recent'), items = r.items || [];
+  const logos = {};
+  for (const svc of new Set(items.filter(it => !it.img && !(it.covers || []).length).map(it => it.svc))) logos[svc] = await sxLogo(svc);
+  view.rows = sxCards(items, logos); view.loading = false;
+  if (!view.rows.length) view.empty = fav ? 'Nothing here yet: right-click a playlist, album or radio station and pick Add to Favorites.' : 'Nothing played yet.';
+  if (L.view === view) renderView();
+}
+// right-click on a library card: the menu its row has in a list (a song's; an album's, playlist's or
+// station's, with Add to Favorites), or a Favorites / Recent card's own; on a liked list or playlist
+// in the sidebar (on the whole page: the card grid, #cards, is only made when the library first shows cards)
+function setupSxMenus() {
+  document.addEventListener('contextmenu', e => {
+    const c = e.target.closest?.('#cards .ytcard'), v = L.view;
+    const r = c && v?.rows[+c.dataset.i]; if (!r) return;
+    if (!/^sx(fav|recent)$/.test(v.node || '')) {
+      e.preventDefault(); e.stopPropagation();
+      if (r.type === 'track') return songMenu(e, [r], { from: 'lib' });
+      return r.type === 'playlist' && !YT.on ? playlistMenu(e, r) : containerMenu(e, r);
+    }
+    e.preventDefault(); e.stopPropagation();
+    const it = r.sx; if (!it) return;
+    const again = () => openSxList(v.node, false), i = +c.dataset.i;
+    const move = to => remoteCommand('moveFavorite', { key: it.key, to }).then(again);
+    openMenu(e, v.node === 'sxfav' ? [
+      { label: 'Play', key: 'Enter', fn: () => sxPlay(it) },
+      '-',
+      { label: 'Move to the start', disabled: i === 0, fn: () => move(0) },
+      { label: 'Move up', disabled: i === 0, fn: () => move(i - 1) },
+      { label: 'Move down', disabled: i === v.rows.length - 1, fn: () => move(i + 1) },
+      '-',
+      { label: 'Remove from Favorites', key: 'Del', fn: () => remoteCommand('unfavorite', { key: it.key }).then(again) },
+    ] : [
+      { label: 'Play', key: 'Enter', fn: () => sxPlay(it) },
+      { label: 'Add to Favorites', fn: () => sxFavorite(it) },
+    ]);
+  });
+  $('#tree').addEventListener('contextmenu', e => {
+    const n = e.target.closest('.node[data-id]'); if (!n || !sxOn()) return;
+    const id = n.dataset.id, svc = YT.on ? YT.svc : 'spotify';
+    let it = null;
+    if (id === 'liked' || id === 'ytliked') it = { svc, kind: 'liked', id: 'liked', name: YT.on ? W().liked : 'Liked Songs' };
+    else if (id.startsWith('ytpl:')) { const p = YT.playlists.find(x => 'ytpl:' + x.id === id); if (p) it = { svc, kind: 'playlist', id: String(p.id), name: p.name, img: p.img || '' }; }
+    if (!it) return;
+    e.preventDefault(); e.stopPropagation();
+    // (one of your Pandora stations: also how they're sorted)
+    openMenu(e, [{ label: 'Add to Favorites', fn: () => sxFavorite(it) }, ...(svc === 'pd' && id.startsWith('ytpl:') && typeof pdSortItems === 'function' ? ['-', ...pdSortItems()] : [])]);
+  });
+}
+// Settings > Favorites: kept in a file (a new computer or phone), or from one
+function sxSettingsItems() {
+  const load = replace => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
+    i.onchange = async () => {
+      const f = i.files?.[0]; if (!f) return;
+      const r = await remoteCommand('importFavorites', { text: await f.text(), replace });
+      showMsg(r.error ? 'THAT IS NOT A SORANIX FAVORITES FILE' : `FAVORITES: ${r.count} NOW`, 3000);
+      if (L.view?.node === 'sxfav') openSxList('sxfav', false);
+    };
+    i.click();
+  };
+  return [
+    { label: 'Open Favorites', fn: () => { showWin('lib', true); openNode('sxfav'); } },
+    '-',
+    { label: 'Save Favorites to a file...', fn: async () => {
+      const { text } = await remoteCommand('exportFavorites');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = 'Soranix favorites.json';
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } },
+    { label: 'Add Favorites from a file...', fn: () => load(false) },
+    { label: 'Replace Favorites with a file...', fn: () => load(true) },
+  ];
 }
 function setupPlaylistMenus() {
   $('#tree').addEventListener('contextmenu', e => {
@@ -4352,6 +4555,7 @@ const ABOUT_KEYS = [
   'Windows and search',
   ['Ctrl+K or Ctrl+L', 'Search the music service'],
   ['Ctrl+F', 'Search inside the open playlist or list'],
+  ['?', 'Next to the search box: search commands, like only one artist or year'],
   ['Alt+Left / Alt+Right', 'Library: back / forward'],
   ['Ctrl+N', 'New playlist'],
   ['Ctrl+P', 'Settings'],
@@ -5254,8 +5458,9 @@ function setupMilkdrop() {
     const fs = [...(e.dataTransfer?.files || [])].filter(f => /\.(json|milk)$/i.test(f.name)); if (!fs.length) return;
     e.preventDefault(); e.stopPropagation(); mdAddFiles(fs);
   }, true);
-  // it was open: open it again (after switching between Spotify and YouTube Music, or a restart)
-  if (LS.get('shown', {}).md) { winEl('md').classList.add('hidden'); setTimeout(() => toggleMilkdrop(true), 0); }
+  // it was open: open it again (after switching between Spotify and YouTube Music, or a restart),
+  // once the monitors are known, like the queue, visualizer and EQ
+  if (LS.get('shown', {}).md) { winEl('md').classList.add('hidden'); Promise.race([S.displaysReady, sleep(1500)]).then(() => toggleMilkdrop(true)); }
   $('#md-prev').onclick = () => mdPreset(MD.idx - 1);
   $('#md-next').onclick = () => mdPreset(MD.idx + 1);
   $('#md-rand').onclick = () => mdPreset(Math.floor(Math.random() * MD.names.length));
@@ -6093,7 +6298,7 @@ const LF = { cfg: LS.get('lastfm', {}), play: null, busy: false, warned: '', ret
 const lfKeys = () => (LF.cfg.key && LF.cfg.secret ? { key: LF.cfg.key, secret: LF.cfg.secret } : LF_APP);
 const lfOn = () => !!(LF.cfg.on && LF.cfg.sk && lfKeys().key && window.desktop?.lastfm);
 function lfSong(t) {
-  if (!t || t.type === 'episode' || /:episode:/.test(t.uri || '')) return null;
+  if (!t || t.type === 'episode' || /:episode:/.test(t.uri || '') || /^ti:/.test(t.uri || '')) return null;   // (TuneIn: radio, not songs)
   let track = t.name || '', artist = (t.artists || [])[0]?.name || '', album = t.album?.name || '';
   if (YT.on && YT.svc === 'ytm') {
     const row = S.now.find(x => x.id === t.id) || { id: t.id, name: track, artist };
@@ -6629,6 +6834,31 @@ function listSearchable(v) {
   return !!v && v.kind === 'track' && !v.tabs && (v.node === 'liked' || !!v.node?.startsWith('pl:')) && (v.rows.length > 0 || !!v.all);
 }
 const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/* The ? next to the search box: the search commands (search-commands.js) the service you're in
+   understands. Clicking one puts it in the box, ready for the name. */
+function searchCmdMenu(e) {
+  const loc = typeof locOn === 'function' && locOn(), svc = loc ? 'lf' : YT.on ? YT.svc : 'spotify';
+  if (/^(rb|ti|pd)$/.test(svc)) return openMenu(e, [{ label: 'This service is searched by words only', disabled: true, web: true }]);
+  const put = (text, back = 0) => {
+    const q = $('#q'), v = q.value.trim();
+    q.value = (v ? v + ' ' : '') + text; q.focus(); q.setSelectionRange(q.value.length - back, q.value.length - back);
+  };
+  const item = (label, text, back) => ({ label, web: true, fn: () => put(text, back) });
+  openMenu(e, [
+    { label: 'Type these in the search box, or click one', disabled: true, web: true }, '-',
+    item('Only this artist: artist:"Nas"', 'artist:""', 1),
+    svc !== 'sc' && item('Only this album: album:"Illmatic"', 'album:""', 1),
+    item('Only this song title: track:"One Love"', 'track:""', 1),
+    svc !== 'sc' && item('A year: year:1994', 'year:'),
+    svc !== 'sc' && item('Some years: year:1990-1999', 'year:1990-1999'),
+    ...(svc === 'spotify' && !(typeof spfOn === 'function' && spfOn()) ? ['-',
+      item('A genre: genre:"hip hop"', 'genre:""', 1),
+      item('Albums from the last two weeks: tag:new', 'tag:new'),
+      item('Albums few people know: tag:hipster', 'tag:hipster'),
+      item('One exact recording: isrc:USSM19400325', 'isrc:')] : []),
+    '-', { label: 'They work together: artist:"Nas" year:1994', disabled: true, web: true },
+  ].filter(Boolean));
+}
 function doSearch() {
   const q = $('#q').value;
   if (typeof locOn === 'function' && locOn()) return lfSearch(q);
@@ -6662,14 +6892,16 @@ async function filterView(q) {
   }
   if (L.view !== v) return;
   v.filter = q;
-  const words = norm(q).split(/\s+/).filter(Boolean);
-  v.rows = !words.length ? v.all.slice() : v.all.filter(r => {
+  const cmd = SEARCHCMD.parse(q), kept = SEARCHCMD.keep(v.all, cmd);   // (artist:"Name"... works in a list too)
+  const words = norm(cmd.rest).split(/\s+/).filter(Boolean);
+  v.rows = kept.rows.filter(r => {
     const hay = norm(`${r.name} ${r.artist} ${r.album}`);
     return words.every(w => hay.includes(w));
   });
   L.sel.clear();
   renderView();
-  if (words.length && !v.rows.length) {
+  if (kept.unused.length) libStatus(SEARCHCMD.NOTE);
+  if (q && !v.rows.length) {
     $('#grid tbody').innerHTML = `<tr class="msg"><td colspan="5">No songs in ${esc(v.title)} match "${esc(q)}". Press Esc to see them all, or open Search Spotify to look everywhere.</td></tr>`;
   }
 }
@@ -7014,17 +7246,18 @@ async function spwRoute(path) {
   if (kind === 'search') {
     const types = (q.get('type') || '').split(',');
     if (!types.every(t => ['track', 'artist', 'album', 'playlist'].includes(t))) return null;   // (podcasts: the Web API)
-    // field filters (artist:"Name") aren't understood there: the words are searched, and the
-    // results kept to that artist
-    const raw = q.get('q') || '', who = /artist:"([^"]+)"/i.exec(raw)?.[1]?.toLowerCase();
-    const term = raw.replace(/\b\w+:"([^"]*)"/g, '$1').replace(/\b\w+:(\S+)/g, '$1').trim();
+    // search commands (artist:"Name"...) aren't understood there: the words are searched, and the
+    // results kept to what was asked. The ones only the Web API can answer go there, when you typed
+    // them (25 at a time) and it isn't resting
+    const cmd = SEARCHCMD.parse(q.get('q')), term = cmd.words, free = typeof spfOn === 'function' && spfOn();
+    if (lim === 25 && !free && SEARCHCMD.onlyWebApi(cmd, types.every(t => t === 'album')) && !((REQ.keyPause[reqKey(path)] || 0) > Date.now())) return null;
     const s = (await spq('searchDesktop', { searchTerm: term, offset: off, limit: lim, numberOfTopResults: 5, includeAudiobooks: false, includePreReleases: false, includeLocalConcertsField: false, includeArtistHasConcertsField: false }))?.searchV2;
     if (!s) throw new Error('search failed');
-    const byWho = list => !who ? list : list.filter(x => (x.artists || []).some(a => a.name.toLowerCase() === who) || (x.type === 'artist' && x.name.toLowerCase() === who));
+    const page = (list, total) => { const k = SEARCHCMD.keep(list.filter(Boolean), cmd); return { ...pfPage(u, k.rows, total ?? 0, off, lim), ...(k.unused.length ? { unused: k.unused } : {}) }; };
     const out = {};
-    if (types.includes('track')) out.tracks = pfPage(u, byWho((s.tracksV2?.items || []).map(x => pfTrack(x.item?.data)).filter(Boolean)), s.tracksV2?.totalCount ?? 0, off, lim);
-    if (types.includes('artist')) out.artists = pfPage(u, byWho((s.artists?.items || []).map(x => pfArtist(x.data)).filter(Boolean)), s.artists?.totalCount ?? 0, off, lim);
-    if (types.includes('album')) out.albums = pfPage(u, byWho((s.albumsV2?.items || []).map(x => pfAlbum(x.data)).filter(Boolean)), s.albumsV2?.totalCount ?? 0, off, lim);
+    if (types.includes('track')) out.tracks = page((s.tracksV2?.items || []).map(x => pfTrack(x.item?.data)), s.tracksV2?.totalCount);
+    if (types.includes('artist')) out.artists = page((s.artists?.items || []).map(x => pfArtist(x.data)), s.artists?.totalCount);
+    if (types.includes('album')) out.albums = page((s.albumsV2?.items || []).map(x => pfAlbum(x.data)), s.albumsV2?.totalCount);
     if (types.includes('playlist')) out.playlists = pfPage(u, (s.playlists?.items || []).map(x => pfPlaylist(x.data)).filter(Boolean), s.playlists?.totalCount ?? 0, off, lim);
     return out;
   }

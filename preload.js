@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('desktop', {
   layerShape: (rects, fullscreen) => ipcRenderer.send('layer-shape', rects, fullscreen),
   // Spotify login in a small pop-up window
   openLogin: url => ipcRenderer.send('open-login', url),
+  // the pop-up ended on one of Spotify's error pages ('redirect' / 'client'): see main.js
+  onLoginProblem: cb => ipcRenderer.on('login-problem', (_e, kind) => cb(kind)),
   // left/right balance of Soranix's sound (-100 left ... 100 right)
   setBalance: v => ipcRenderer.send('balance', v),
   // lower the music while a voice chat app plays sound (0 = off, 50, 80, 100 = silent)
@@ -51,6 +53,8 @@ contextBridge.exposeInMainWorld('desktop', {
   rbapi: (fn, args) => ipcRenderer.invoke('rbapi', fn, args || []),
   // Pandora (pandora-main.js)
   pdapi: (fn, args) => ipcRenderer.invoke('pdapi', fn, args || []),
+  // TuneIn radio (tunein-main.js)
+  tiapi: (fn, args) => ipcRenderer.invoke('tiapi', fn, args || []),
   // Discord: the "Listening to ..." activity (app id of the service, and what to show; none = off)
   discord: (appId, activity) => ipcRenderer.invoke('discord', appId || '', activity || null),
   // Last.fm scrobbling: sign-in (start / finish), now playing and scrobbles, signed in main
@@ -79,6 +83,10 @@ contextBridge.exposeInMainWorld('desktop', {
   netease: (fn, arg) => ipcRenderer.invoke('netease-lyrics', fn, arg),
   // Settings > Global hotkeys (Ctrl+Alt+Space / arrows anywhere); answers the ones it couldn't take
   globalKeys: on => ipcRenderer.invoke('global-keys', !!on),
+  // Settings > Local API (api-main.js): api('get' | 'on' | 'off' | 'copy-token' | 'copy-mcp:<agent>' | 'new-token'), and its questions to the player
+  api: fn => ipcRenderer.invoke('api', String(fn || 'get')),
+  onApiAsk: cb => ipcRenderer.on('api-ask', (_e, id, command, value) => cb(id, command, value)),
+  apiAnswer: (id, answer) => ipcRenderer.send('api-answer', id, answer),
   // the buttons under the taskbar preview (prev / play / pause / stop / next)
   onThumbCmd: cb => ipcRenderer.on('thumb-cmd', (_e, cmd) => cb(cmd)),
   // Settings > Minimize to tray / Open when Windows starts: tray({ tray, startup }) -> { tray, startup }

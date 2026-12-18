@@ -4,7 +4,7 @@
    handles Plex.tv PIN auth, server discovery, and API calls. Loaded after navidrome.js. */
 // (errors arrive as "Error invoking remote method 'pxapi': Error: ...": only the message itself is kept)
 const pxApi = (fn, ...args) => window.desktop.pxapi(fn, args).catch(e => { throw new Error(String(e?.message || e).replace(/^Error invoking remote method '\w+': (Error: )?/, '')); });
-const PX = { base: '', scrobbled: '', hooked: false, polling: null };
+const PX = { base: '', scrobbled: '', hooked: false, polling: null, sections: [] };
 const PX_TABS = [['all', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists']];
 
 const PX_LOCAL = {
@@ -12,7 +12,7 @@ const PX_LOCAL = {
   async hello() {
     const [signedIn, base] = await Promise.all([pxApi('signedIn').catch(() => false), pxApi('base').catch(() => '')]);
     PX.base = base;
-    if (signedIn) setTimeout(() => pxStarredRefresh().catch(() => {}), 3000);
+    if (signedIn) { setTimeout(() => pxStarredRefresh().catch(() => {}), 3000); pxLoadSections(); }
     return { signedIn, hasPlayer: true };
   },
   async load(id, startMs) {
@@ -65,6 +65,7 @@ async function pxFinishLogin(a) {
   libStatus('Connected to Plex as ' + YT.account + '.');
   showMsg('PLEX CONNECTED AS ' + YT.account.toUpperCase(), 3000);
   ytAccount(); ytLoadPlaylists(); ytRenderTree(); ytOpenNode('ythome');
+  pxLoadSections();
 }
 
 // Option 1: Sign in via Plex.tv PIN OAuth in the user's browser
@@ -126,7 +127,40 @@ async function pxConnect() {
 }
 
 const PX_STAR_NODES = { pxstaral: ['album', 'Top rated albums'], pxstarar: ['artist', 'Top rated artists'] };
-const pxTreeNodes = () => Object.entries(PX_STAR_NODES).map(([id, [, label]]) => [id, label]);
+const pxTreeNodes = () => [...Object.entries(PX_STAR_NODES).map(([id, [, label]]) => [id, label]), ...pxLibraryNodes(PX.sections)];
+
+// The server's music libraries (issue #91): with more than one, they're listed in the library
+// window under "Libraries", the one in use ticked; clicking another switches to it
+const pxLibraryNodes = sections => {
+  if (!Array.isArray(sections) || sections.length < 2) return [];
+  return [['grp', 'Libraries'], ...sections.map(x => ['pxsec:' + x.id, (x.on ? '✓ ' : '') + (x.title || 'Music library ' + x.id), 1])];
+};
+async function pxLoadSections() {
+  try { PX.sections = await pxApi('sections'); } catch { PX.sections = []; }
+  // the library used last time is gone from the server: its kept lists go too
+  const now = PX.sections.find(x => x.on)?.id, was = LS.get('pxSection', '');
+  if (now && now !== was) {
+    LS.set('pxSection', now);
+    if (was) { await pxForgetLists(); if (YT.on && YT.svc === 'px') ytOpenNode('ythome'); }
+  }
+  if (YT.on && YT.svc === 'px') ytRenderTree();
+}
+// what was kept from another library (Discover, Liked, top rated, searches)
+async function pxForgetLists() {
+  for (const k of await DB.keys()) if (k.startsWith('px:')) await DB.del(k);
+  PX.starredNow = null;
+  pxStarredRefresh().catch(() => {});
+}
+async function pxPickSection(id) {
+  if (PX.sections.find(x => x.id === id)?.on) return ytOpenNode('ythome');
+  try {
+    PX.sections = await pxApi('setSection', id);
+    LS.set('pxSection', id);
+    await pxForgetLists();
+    showMsg('PLEX LIBRARY: ' + String(PX.sections.find(x => x.on)?.title || '').toUpperCase(), 2500);
+  } catch (e) { showMsg('PLEX: ' + e.message.toUpperCase(), 4500); }
+  ytOpenNode('ythome');
+}
 const pxStarred = (fresh = false) => ytCached('likedmore', 5 * 60000, () => pxApi('starredMore'), fresh);
 async function pxOpenStarred(id, push = true) {
   const [kind, title] = PX_STAR_NODES[id];

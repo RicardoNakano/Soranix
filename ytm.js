@@ -21,6 +21,8 @@ const WEB = {
   rb: { name: 'Radio', up: 'RADIO', pre: 'rb:', row: 'rb', cls: 'svc-rb', color: '#2EE6A8', snap: true, logo: 'rbLogo1', logoColor: '#2EE6A8', queue: 'myQueueRB', liked: 'Favorite stations', edit: false, likeOn: 'Save to Favorite stations', likeOff: 'Remove from Favorite stations' },
   // Pandora (stations, USA only: pandora.js), blue
   pd: { name: 'Pandora', up: 'PANDORA', pre: 'pd:', row: 'pd', cls: 'svc-pd', color: '#4F7BFF', snap: true, logo: 'pdLogo1', logoColor: '#4F7BFF', queue: 'myQueuePD', liked: 'Shuffle (all stations)' },
+  // TuneIn radio (tunein.js): live stations and podcasts, teal; Favorites stay on this PC
+  ti: { name: 'TuneIn', up: 'TUNEIN', pre: 'ti:', row: 'ti', cls: 'svc-ti', color: '#14D8CC', snap: true, logo: 'tiLogo1', logoColor: '#14D8CC', queue: 'myQueueTI', liked: 'Favorite stations', likeOn: 'Add to TuneIn favorites', likeOff: 'Remove from favorites' },
 };
 // a service with an exact text colour: its hue, and how light / strong it is (the text green #3f3 becomes exactly it)
 const hexHsl = hex => {
@@ -38,6 +40,7 @@ WEB.nd.volFrom = WEB.nd.hue; WEB.nd.volTo = 300;   // (Navidrome: violet to mage
 WEB.rb.volFrom = WEB.rb.hue; WEB.rb.volTo = 195;   // (Radio: mint to cyan)
 WEB.px.volFrom = WEB.px.hue; WEB.px.volTo = 22;    // (Plex: gold to amber)
 WEB.pd.volFrom = WEB.pd.hue; WEB.pd.volTo = 190;   // (Pandora: blue to cyan)
+WEB.ti.volFrom = WEB.ti.hue; WEB.ti.volTo = 205;   // (TuneIn: teal to sky blue)
 const W = () => WEB[YT.svc];
 function ytVolHue(v) {
   if (!YT.on || !W()) return null;
@@ -141,7 +144,7 @@ const SC_LOCAL = {
 const SC_WINDOW = new Set(['signin', 'verify', 'logout', 'show', 'hide', 'stop', 'warm']);
 const scRoute = (fn, args) => (fn in SC_LOCAL ? Promise.resolve().then(() => SC_LOCAL[fn](...args))
   : SC_WINDOW.has(fn) ? window.desktop.sc(fn, args) : window.desktop.scapi(fn, args));
-const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : svc === 'nd' ? ndRoute(fn, args) : svc === 'px' ? pxRoute(fn, args) : svc === 'rb' ? rbRoute(fn, args) : svc === 'pd' ? pdRoute(fn, args) : window.desktop.ytm(fn, args))
+const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : svc === 'nd' ? ndRoute(fn, args) : svc === 'px' ? pxRoute(fn, args) : svc === 'rb' ? rbRoute(fn, args) : svc === 'pd' ? pdRoute(fn, args) : svc === 'ti' ? tiRoute(fn, args) : window.desktop.ytm(fn, args))
   .catch(e => {
     const msg = String(e?.message || e).replace(/^Error invoking remote method '\w+': (Error: )?/, '');
     // SoundCloud wants its human check (or is blocking): Verify SoundCloud shows up in the library
@@ -149,10 +152,10 @@ const webCall = (svc, fn, ...args) => (svc === 'sc' ? scRoute(fn, args) : svc ==
     throw new Error(msg);
   });
 const ytCall = (fn, ...args) => webCall(YT.svc, fn, ...args);
-// the service a row belongs to ('sp' Spotify, 'yt' YouTube Music, 'sc' SoundCloud, 'lf' Local player, 'nd' Navidrome, 'px' Plex, 'rb' Radio, 'pd' Pandora), and the one playing
-const svcOfRow = t => { const u = t?.uri || ''; return /^ytm:/.test(u) ? 'yt' : /^sc:/.test(u) ? 'sc' : /^file:/.test(u) ? 'lf' : /^nd:/.test(u) ? 'nd' : /^px:/.test(u) ? 'px' : /^rb:/.test(u) ? 'rb' : /^pd:/.test(u) ? 'pd' : 'sp'; };
+// the service a row belongs to ('sp' Spotify, 'yt' YouTube Music, 'sc' SoundCloud, 'lf' Local player, 'nd' Navidrome, 'px' Plex, 'rb' Radio, 'pd' Pandora, 'ti' TuneIn), and the one playing
+const svcOfRow = t => { const u = t?.uri || ''; return /^ytm:/.test(u) ? 'yt' : /^sc:/.test(u) ? 'sc' : /^file:/.test(u) ? 'lf' : /^nd:/.test(u) ? 'nd' : /^px:/.test(u) ? 'px' : /^rb:/.test(u) ? 'rb' : /^pd:/.test(u) ? 'pd' : /^ti:/.test(u) ? 'ti' : 'sp'; };
 const curRow = () => (YT.on ? W().row : 'sp');
-const ROW_SVC = { sp: 'spotify', yt: 'ytm', sc: 'sc', lf: 'lf', nd: 'nd', px: 'px', rb: 'rb', pd: 'pd' }, SVC_NAME = { spotify: 'Spotify', ytm: 'YouTube Music', sc: 'SoundCloud', lf: 'Local player', nd: 'Navidrome', px: 'Plex', rb: 'Radio', pd: 'Pandora' };
+const ROW_SVC = { sp: 'spotify', yt: 'ytm', sc: 'sc', lf: 'lf', nd: 'nd', px: 'px', rb: 'rb', pd: 'pd', ti: 'ti' }, SVC_NAME = { spotify: 'Spotify', ytm: 'YouTube Music', sc: 'SoundCloud', lf: 'Local player', nd: 'Navidrome', px: 'Plex', rb: 'Radio', pd: 'Pandora', ti: 'TuneIn' };
 
 /* ---------- choosing the service ---------- */
 // how long a switch took, from the click until the new service can play (in the log)
@@ -186,7 +189,7 @@ function svcDialog(title, body) {
   for (const k of Object.keys(SVC_CLS)) if (WEB[k]) redLogoUrl(url => { const i = back.querySelector(`[data-s="${k}"] .svc-logo`); if (i) i.style.backgroundImage = `url(${url})`; }, k);
   return { back, close: () => { others.forEach(el => el.inert = false); back.remove(); } };
 }
-const SVC_CLS = { spotify: 'svc-sp', ytm: 'svc-yt', sc: 'svc-sc', nd: 'svc-nd', px: 'svc-px', rb: 'svc-rb', pd: 'svc-pd', lf: 'svc-lf' };   // in the questions' order
+const SVC_CLS = { spotify: 'svc-sp', ytm: 'svc-yt', sc: 'svc-sc', nd: 'svc-nd', px: 'svc-px', rb: 'svc-rb', pd: 'svc-pd', ti: 'svc-ti', lf: 'svc-lf' };   // in the questions' order
 const svcName = k => SVC_SWITCH.find(x => x[0] === k)[2];
 const svcSave = list => { LS.set('svcShow', list); LS.set('svcKnown', SVC_SWITCH.map(x => x[0])); };
 /* "Which services do you use?": once after installing or updating Soranix, and again only when an
@@ -275,6 +278,16 @@ async function switchService(s) {
     setTimeout(() => location.reload(), 30);
   } else location.reload();
 }
+// every service, with a tick if it shows in the logo's switch and in "Choose your music"; the menu
+// stays open, so several can be changed at once
+const svcTickItems = () => SVC_SWITCH.map(([k, , name]) => ({ label: name, web: true, keep: true, check: () => svcShown().includes(k),
+  fn: () => { const on = svcShown(), next = on.includes(k) ? on.filter(x => x !== k) : [...on, k];
+    if (next.length) svcSave(next); else showMsg('KEEP AT LEAST ONE SERVICE', 2500); } }));
+// right-click on the logo: that list right away (the switch closes first, if it's open)
+function serviceTicks(e) {
+  if ($('.svcfly')) serviceSwitch();
+  openMenu(e, [{ label: 'Services to show', web: true, disabled: true }, '-', ...svcTickItems()]);
+}
 function serviceMenu() {
   const cur = YT.on ? YT.svc : 'spotify';
   return [
@@ -286,10 +299,9 @@ function serviceMenu() {
     { label: 'Plex (your server)', check: cur === 'px', disabled: !window.desktop?.pxapi, fn: () => cur !== 'px' && switchService('px') },
     { label: 'Radio (radio-browser.info)', check: cur === 'rb', disabled: !window.desktop?.rbapi, fn: () => cur !== 'rb' && switchService('rb') },
     { label: 'Pandora (USA only)', check: cur === 'pd', disabled: !window.desktop?.pdapi, fn: () => cur !== 'pd' && switchService('pd') },
+    { label: 'TuneIn (radio)', check: cur === 'ti', disabled: !window.desktop?.tiapi, fn: () => cur !== 'ti' && switchService('ti') },
     '-',
-    { label: 'Services to show', sub: () => SVC_SWITCH.map(([k, , name]) => ({ label: name, check: svcShown().includes(k),
-      fn: () => { const on = svcShown(), next = on.includes(k) ? on.filter(x => x !== k) : [...on, k];
-        if (next.length) svcSave(next); else showMsg('KEEP AT LEAST ONE SERVICE', 2500); } })) },
+    { label: 'Services to show', sub: svcTickItems },
     { label: 'Ask every time Soranix starts', check: LS.get('serviceAsk', true), fn: () => LS.set('serviceAsk', !LS.get('serviceAsk', true)) },
   ];
 }
@@ -304,6 +316,7 @@ const SVC_SWITCH = [
   ['ytm', 'YT MUSIC', 'YouTube Music', 'Play YouTube Music (test)'],
   ['sc', 'SOUNDCLOUD', 'SoundCloud', 'Play SoundCloud (test)'],
   ['pd', 'PANDORA', 'Pandora', 'Play Pandora stations (USA only)'],
+  ['ti', 'TUNEIN', 'TuneIn', 'Play TuneIn radio stations and podcasts'],
   ['lf', 'LOCAL', 'Local player', 'Play local music files from your PC'],
 ];
 // (a service added after you chose shows too: only the ones you unticked stay hidden)
@@ -405,7 +418,7 @@ function redTheme() {
     for (const r of rules) {
       if (r.cssRules && !r.selectorText) { scan(r.cssRules); continue; }   // @media and the like
       // the logo is tinted as a whole below (recolouring its rules too would hide the picture)
-      if (!r.selectorText || !r.style || /\.badge|#acct|svc-sp|svc-yt|svc-sc|svc-nd|svc-px|svc-rb|svc-pd/.test(r.selectorText)) continue;   // (mixed playlists keep each service's colour)
+      if (!r.selectorText || !r.style || /\.badge|#acct|svc-sp|svc-yt|svc-sc|svc-nd|svc-px|svc-rb|svc-pd|svc-ti/.test(r.selectorText)) continue;   // (mixed playlists keep each service's colour)
       const decl = [];
       // a rule with green in it is copied whole (its other parts too), so the red copies
       // override each other in the same order as the originals do
@@ -551,7 +564,7 @@ const ytPlayer = {
         album: { name: item?.album || st.album || '', uri: '', images: item?.imgLarge ? [{ url: item.imgLarge, width: 544 }] : big ? [{ url: big.url, width: big.size }] : [] },
       } },
     };
-    if (YT.svc === 'rb' && typeof rbOnAir === 'function') rbOnAir(YT.last.track_window.current_track, sid);   // (Radio: the song on air)
+    if ((YT.svc === 'rb' || YT.svc === 'ti') && typeof rbOnAir === 'function') rbOnAir(YT.last.track_window.current_track, sid);   // (Radio, TuneIn: the song on air)
     return YT.last;
   },
 };
@@ -791,13 +804,18 @@ function ytTreeHead() {
 }
 function ytRenderTree() {
   const nodes = [
+    ...sxTreeNodes(),
     ['grp', 'Find music'],
     ...(YT.svc === 'sc' && YT.blocked ? [['scverify', 'Verify SoundCloud (bot check)']] : []),
     ['ytsearch', 'Search ' + W().name], ['ythome', 'Discover new music'],
     ['grp', 'Your library'],
+    // (TuneIn: no playlists or account, its directory to browse instead)
     ...(YT.svc === 'rb' ? [['ytliked', W().liked]]
-      : YT.signedIn ? [['ytliked', W().liked], ...(YT.svc === 'nd' ? ndTreeNodes() : YT.svc === 'px' ? pxTreeNodes() : []), ['grp', 'Playlists' + (YT.playlists.length ? ` (${YT.playlists.length})` : '')],
-        ...YT.playlists.filter(p => !(YT.svc === 'pd' && p.quickMix)).map(p => ['ytpl:' + p.id, p.name, 1])]
+      : YT.svc === 'ti' ? [['ytliked', W().liked], ...tiTreeNodes()]
+      : YT.signedIn ? [['ytliked', W().liked], ...(YT.svc === 'nd' ? ndTreeNodes() : YT.svc === 'px' ? pxTreeNodes() : []),
+        // (Pandora: your stations, Shuffle above them; sorted as you chose, recently played first at first)
+        ...(YT.svc === 'pd' ? (st => [['grp', 'Stations' + (st.length ? ` (${st.length})` : '')], ...pdSorted(st, pdSortNow(), LS.get('pdPlayedAt', {})).map(p => ['ytpl:' + p.id, p.name, 1])])(YT.playlists.filter(p => !p.quickMix))
+          : [['grp', 'Playlists' + (YT.playlists.length ? ` (${YT.playlists.length})` : '')], ...YT.playlists.map(p => ['ytpl:' + p.id, p.name, 1])])]
       // (SoundCloud: its own sign-in refuses Soranix's built-in browser, so a token from your browser)
       : YT.svc === 'sc' ? [['scsignin', 'Sign in to SoundCloud'], ['scpaste', 'Sign in with authorized token']]
         : YT.svc === 'nd' ? [['ndlogin', 'Connect to your server']]
@@ -805,7 +823,7 @@ function ytRenderTree() {
             : YT.svc === 'pd' ? [['pdlogin', 'Sign in to Pandora']]
             : [['ytlogin', 'Sign in to ' + W().name]]),
     // (the YouTube Music window itself stays hidden; it only shows for signing in, when you're signed out)
-    ...(YT.signedIn && YT.svc !== 'rb' ? [['grp', 'Account'], ['ytlogout', 'Log out' + (YT.account ? ' ' + YT.account : '')]] : []),
+    ...(YT.signedIn && YT.svc !== 'rb' && YT.svc !== 'ti' ? [['grp', 'Account'], ['ytlogout', 'Log out' + (YT.account ? ' ' + YT.account : '')]] : []),
   ];
   $('#tree').innerHTML = nodes.map(([id, label, lvl]) => id === 'grp'
     ? `<div class="node grp">${esc(label)}</div>`
@@ -856,6 +874,8 @@ async function ytOpenNode(id) {
   if (id === 'pxsignin') return pxPinConnect();
   if (id === 'pxlogin') return pxConnect();
   if (id.startsWith('pxstar')) return pxOpenStarred(id);
+  if (id.startsWith('pxsec:')) return pxPickSection(id.slice(6));
+  if (id.startsWith('tib:')) return tiBrowse(id.slice(4), TI_BROWSE.find(([k]) => k === id)?.[1] || 'TuneIn');
   if (id === 'scsignin') {
     libStatus('Sign in on SoundCloud\'s page in the window that opened. It closes by itself once you\'re in.');
     ytCall('signin').catch(e => libStatus(e.message));
@@ -917,32 +937,41 @@ async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
   if (YT.svc === 'pd') filter = 'playlists';   // (Pandora: stations to start, from an artist, song or genre)
   L.q = q; YT.searchTab = filter;
   const kind = { albums: 'album', artists: 'artist', playlists: 'playlist' }[filter] || 'track';
-  const view = { node: 'ytsearch', title: 'Search: ' + q, sub: W().name, kind, rows: [], loading: true, tabs: YT.svc === 'sc' ? SC_TABS : YT.svc === 'nd' ? ND_TABS : YT.svc === 'px' ? PX_TABS : YT.svc === 'rb' ? RB_TABS : YT.svc === 'pd' ? [['playlists', 'Start a station']] : YT_TABS, tabKey: filter, onTab: k => ytSearch(q, k, false) };
+  // search commands (artist:"Name"...): their words are searched, and the results kept to what was
+  // asked. Stations are searched by the words alone
+  const cmd = SEARCHCMD.parse(q), ask = cmd.any ? cmd.words : q, checks = cmd.any && kind !== 'playlist' && !/^(rb|ti|pd)$/.test(YT.svc);
+  const view = { node: 'ytsearch', title: 'Search: ' + q, sub: W().name, kind, rows: [], loading: true, tabs: YT.svc === 'sc' ? SC_TABS : YT.svc === 'nd' ? ND_TABS : YT.svc === 'px' ? PX_TABS : YT.svc === 'rb' ? RB_TABS : YT.svc === 'ti' ? TI_TABS : YT.svc === 'pd' ? [['playlists', 'Start a station']] : YT_TABS, tabKey: filter, onTab: k => ytSearch(q, k, false) };
   setView(view, push);
   try {
     const f = filter === 'all' ? '' : filter;
-    const page = (tab, f) => ytCached(`q3:${tab}:${q.toLowerCase()}`, YT_KEEP.search, () => ytCall('findPage', q, f));
+    const page = (tab, f) => ytCached(`q3:${tab}:${ask.toLowerCase()}`, YT_KEEP.search, () => ytCall('findPage', ask, f));
     // YouTube Music's mixed "All" results have only about 15 songs and no next page: the Songs
     // results (the same saved answer as the Songs tab's) are asked for along with them and follow them
     const both = filter === 'all' && YT.svc === 'ytm';
     const [first, songs1] = await Promise.all([page(filter, f), both ? page('songs', 'songs').catch(() => null) : null]);
-    view.rows = first.items.map(ytItem).filter(r => r && r.type === kind);
-    const addNew = items => { const seen = new Set(view.rows.map(x => x.uri || x.id)); view.rows.push(...items.map(ytItem).filter(x => x && x.type === kind && !seen.has(x.uri || x.id) && seen.add(x.uri || x.id))); };
+    const found = first.items.map(ytItem).filter(r => r && r.type === kind);
+    const fit = () => {
+      const k = checks ? SEARCHCMD.keep(found, cmd) : { rows: found, unused: cmd.cmds };
+      view.rows = k.rows.slice(); view.sub = k.unused.length ? SEARCHCMD.NOTE : W().name;
+    };
+    const addNew = items => { const seen = new Set(found.map(x => x.uri || x.id)); found.push(...items.map(ytItem).filter(x => x && x.type === kind && !seen.has(x.uri || x.id) && seen.add(x.uri || x.id))); fit(); };
+    fit();
     if (songs1) addNew(songs1.items);
     if (!view.rows.length) view.empty = 'Nothing found.';
     // More: the next page of results (up to 500 in all); in All, the next page of the Songs results
     let next = first.next, busy = false, fMore = f;
     if (both && !next) { fMore = 'songs'; next = songs1 ? songs1.next : 'songs'; }   // ('songs': they didn't load, More tries again)
-    view.canMore = () => !!next && !busy && view.rows.length < 500;
+    if (!view.rows.length && found.length && next) view.empty = 'Nothing in the first results. Press More to look further.';
+    view.canMore = () => !!next && !busy && found.length < 500;
     view.onMore = async () => {
       if (!view.canMore()) return;
       busy = true; renderView(); libStatus('Loading more...');
       try {
-        const r = next === 'songs' ? await ytCall('findPage', q, 'songs') : await ytCall('findPage', q, fMore, next);
+        const r = next === 'songs' ? await ytCall('findPage', ask, 'songs') : await ytCall('findPage', ask, fMore, next);
         next = r.next;
-        const before = view.rows.length;
+        const before = found.length;
         addNew(r.items);
-        if (view.rows.length === before) { next = null; libStatus('Nothing more found.'); }
+        if (found.length === before) { next = null; libStatus('Nothing more found.'); }
         else libStatus(view.rows.length + ' results.');
       } catch (e) { libStatus('Could not load more: ' + e.message); }
       busy = false;
@@ -959,6 +988,8 @@ async function ytSearch(q, filter = YT.searchTab || 'all', push = true) {
 const HOME_WANT = ['Listen again', 'Music videos for you', 'Featured playlists for you', 'Albums for you', 'New releases', 'Mixed for you', 'Song mixes', 'Trending songs for you'];
 async function ytHome() {
   const view = { node: 'ythome', title: 'Discover new music', sub: 'Picked for you by ' + W().name, kind: 'cards', rows: [], loading: true };
+  // (Pandora: one button, the stations' order: the sidebar and the tiles follow it)
+  if (YT.svc === 'pd') view.sort = { label: pdSortLabel, next: () => pdSortSet(pdSortNext()) };
   setView(view);
   try {
     const shelves = await ytCached('home', YT_KEEP.list, () => ytCall('home'));
@@ -968,6 +999,8 @@ async function ytHome() {
     let list = YT.svc === 'ytm' ? HOME_WANT.map(w => shelves.find(s => match(s, w))).filter(Boolean) : shelves.slice(0, 10);
     if (!list.length) list = shelves.slice(0, 6);   // YouTube Music named them differently: its first ones
     // each section keeps what it has loaded; More adds the next part of the selected one
+    // (Pandora: your stations as the sidebar has them: Shuffle, then in the order you chose)
+    if (YT.svc === 'pd' && list[0]?.title === 'Your stations') list = [{ ...list[0], items: pdStationOrder(list[0].items) }, ...list.slice(1)];
     const st = list.map(s => ({ title: s.title, rows: s.items.map(ytItem).filter(Boolean), more: s.more, next: null, opened: false, busy: false, done: false }));
     const show = k => { view.tabKey = String(k); view.rows = st[k]?.rows || []; view.empty = 'Nothing here right now.'; };
     const cur = () => st[+view.tabKey];
@@ -1008,6 +1041,7 @@ function ytCardClick(i) {
 
 /* an album, artist or playlist from the search: its songs */
 function ytOpenItem(r, noInfo = false) {
+  if (YT.svc === 'ti' && r.type === 'playlist') return tiBrowse(r.id, r.name);   // (a TuneIn folder)
   if (r.type === 'album') return ytList({ node: 'ytsearch', title: r.name, sub: [r.artist, r.year].filter(Boolean).join(' - ') || 'Album', img: r.img },
     async () => (await ytCached('album:' + r.id, YT_KEEP.lookup, () => ytCall('album', r.id)))
       .map(s => ({ ...s, img: s.img || r.img, imgLarge: s.imgLarge || r.imgLarge, album: s.album || r.name, artists: s.artists.length ? s.artists : [r.artist].filter(Boolean) })));
@@ -1075,6 +1109,7 @@ async function ytStart(svc = 'ytm') {
   if (!YT.ready) { showMsg(W().up + ' DID NOT START - CHECK YOUR INTERNET', 6000); return; }
   ytCall('vol', S.vol);
   mixResume();   // switched over for the next song of a mixed playlist: play it
+  if (typeof remoteResume === 'function') remoteResume();   // (remote.js: switched over to play something the car picked)
   ytAccount();
   showMsg(W().up + (YT.signedIn ? ' READY - PRESS EJECT TO PICK SOMETHING' : ' READY - SIGN IN FROM THE LIBRARY FOR YOUR MUSIC'), 4000);
   ytLoadPlaylists();
@@ -1163,12 +1198,12 @@ function webSongMenuItems(tracks, src) {
     inLiked
       ? { label: W().likeOff || 'Remove from Liked music', key: 'L', disabled: !YT.signedIn, fn: () => webLike(mine, false) }
       : { label: W().likeOn || 'Save to Liked music', key: 'L', disabled: !YT.signedIn, fn: () => webLike(mine, true) },
-    { label: `Add to ${W().name} playlist`, key: 'P', disabled: !YT.signedIn || (!YT.playlists.length && !sc),
+    YT.svc !== 'ti' && { label: `Add to ${W().name} playlist`, key: 'P', disabled: !YT.signedIn || (!YT.playlists.length && !sc),
       sub: () => [
         ...(sc ? [{ label: 'New playlist...', fn: () => scNewPlaylist(mine) }, ...(YT.playlists.some(p => p.own) ? ['-'] : [])] : []),
         ...YT.playlists.filter(p => !sc || p.own).map(p => ({ label: p.name, fn: () => webAddToPlaylist(mine, p) })),
       ] },
-  ];
+  ].filter(Boolean);
 }
 async function webLike(tracks, on) {
   if (!YT.signedIn) return showMsg(`SIGN IN TO ${W().up} FIRST (LIBRARY)`, 3000);
@@ -1203,7 +1238,7 @@ function webItemLink(r) {
   if (YT.svc === 'sc') return String(r.id).startsWith('urn:') ? '' : 'https://soundcloud.com' + r.id;
   if (YT.svc === 'nd') return ndLink(r);
   if (YT.svc === 'px') return pxLink(r);
-  if (YT.svc === 'pd') return '';   // (Pandora's stations have no public page)
+  if (YT.svc === 'pd' || YT.svc === 'ti') return '';   // (Pandora's stations have no public page)
   return r.type === 'playlist' ? 'https://music.youtube.com/playlist?list=' + r.id : 'https://music.youtube.com/browse/' + r.id;
 }
 /* SoundCloud: make a playlist, and like / unlike someone's playlist or album; the library list is
@@ -1359,9 +1394,10 @@ function webContainerMenu(r) {
     { label: 'Play', fn: withSongs(t => playList(t, 0)) },
     { label: 'Add to queue', key: 'Q', fn: withSongs(t => addToQueue(t)) },
     { label: 'Add to Soranix playlist', key: 'E', fn: withSongs(t => { const n = plAdd(t, false); showMsg(`ADDED ${songs(n).toUpperCase()} TO PLAYLIST`); }) },
+    sxFavItem(sxItemOf(r)),
     r.type === 'artist' && { label: 'Artist info (Wikipedia)', fn: () => openWebArtist({ name: r.name, img: r.imgLarge || r.img, id: r.id }) },
     ...(YT.svc === 'nd' ? ndStarItems(r) : YT.svc === 'px' ? pxStarItems(r) : YT.svc === 'pd' ? pdStationItems(r) : scLikeItems(r)),
-    window.desktop?.dl && r.type !== 'artist' && YT.svc !== 'pd' && { label: 'Download...', fn: withSongs(t => downloadSongs(t, r.name)) },
+    window.desktop?.dl && r.type !== 'artist' && YT.svc !== 'pd' && YT.svc !== 'ti' && { label: 'Download...', fn: withSongs(t => downloadSongs(t, r.name)) },
     link && '-',
     link && { label: `Copy ${W().name} link`, fn: () => copyText(link, 'LINK') },
   ].filter(Boolean);

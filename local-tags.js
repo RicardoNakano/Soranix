@@ -43,6 +43,22 @@ function syncsafe(b, o) {
   return ((b[o] & 0x7f) << 21) | ((b[o + 1] & 0x7f) << 14) | ((b[o + 2] & 0x7f) << 7) | (b[o + 3] & 0x7f);
 }
 
+// what is read from a file: raised when more is (saved songs are then read again, once)
+const TAGS_V = 2;
+
+/* ---- FLAC and OGG / Opus comments: one NAME=value ---- */
+function vorbisTag(out, k, v) {
+  if (k === 'TITLE') out.title = v;
+  else if (k === 'ARTIST') out.artist = out.artist ? out.artist + ', ' + v : v;
+  else if (k === 'ALBUM') out.album = v;
+  else if (k === 'ALBUMARTIST' || k === 'ALBUM ARTIST') { if (v && !out.albumArtist) out.albumArtist = v; }
+  else if (k === 'TRACKNUMBER') out.track = parseInt(v, 10) || 0;
+  else if (k === 'DISCNUMBER') out.disc = parseInt(v, 10) || 0;
+  else if (k === 'COMPILATION') out.comp = v === '1';
+  else if (k === 'DATE' || k === 'YEAR') out.year = parseInt(v, 10) || 0;
+  else if (k === 'LYRICS' || k === 'UNSYNCEDLYRICS') out.lyrics = v;
+}
+
 /* ---- MP3 (ID3v2.3 / ID3v2.4 + MPEG frame header) ---- */
 const MP3_BR_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
 const MP3_BR_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
@@ -70,6 +86,9 @@ function parseMp3(fd, size, wantCover) {
       else if (id === 'TPE1') out.artist = decodeId3Text(data.subarray(1), data[0]);
       else if (id === 'TALB') out.album = decodeId3Text(data.subarray(1), data[0]);
       else if (id === 'TRCK') out.track = parseInt(decodeId3Text(data.subarray(1), data[0]), 10) || 0;
+      else if (id === 'TPE2') out.albumArtist = decodeId3Text(data.subarray(1), data[0]);
+      else if (id === 'TPOS') out.disc = parseInt(decodeId3Text(data.subarray(1), data[0]), 10) || 0;
+      else if (id === 'TCMP') out.comp = decodeId3Text(data.subarray(1), data[0]) === '1';
       else if (id === 'TDRC' || id === 'TYER') out.year = parseInt(decodeId3Text(data.subarray(1), data[0]), 10) || 0;
       else if (id === 'USLT' && data.length > 5 && !out.lyrics) {
         const enc = data[0];
@@ -188,12 +207,7 @@ function parseFlac(fd, size, wantCover) {
             const eq = s.indexOf('=');
             if (eq > 0) {
               const k = s.slice(0, eq).toUpperCase(), v = s.slice(eq + 1).trim();
-              if (k === 'TITLE') out.title = v;
-              else if (k === 'ARTIST') out.artist = out.artist ? out.artist + ', ' + v : v;
-              else if (k === 'ALBUM') out.album = v;
-              else if (k === 'TRACKNUMBER') out.track = parseInt(v, 10) || 0;
-              else if (k === 'DATE' || k === 'YEAR') out.year = parseInt(v, 10) || 0;
-              else if (k === 'LYRICS' || k === 'UNSYNCEDLYRICS') out.lyrics = v;
+              vorbisTag(out, k, v);
             }
           }
         }
@@ -286,7 +300,7 @@ function parseMp4(fd, size, wantCover) {
           const sr = b.readUInt16BE(srOff);
           if (sr >= 8000 && sr <= 192000) out.khz = Math.round(sr / 1000);
         }
-      } else if (depth >= 2 && (name === '\xa9nam' || name === '\xa9ART' || name === '\xa9alb' || name === '\xa9day' || name === '\xa9lyr' || name === 'trkn' || name === 'covr')) {
+      } else if (depth >= 2 && (name === '\xa9nam' || name === '\xa9ART' || name === '\xa9alb' || name === '\xa9day' || name === '\xa9lyr' || name === 'trkn' || name === 'aART' || name === 'disk' || name === 'cpil' || name === 'covr')) {
         const dLen = next - body;
         if (name === 'covr') {
           out.hasCover = true;
@@ -302,11 +316,14 @@ function parseMp4(fd, size, wantCover) {
           if (b.toString('ascii', 4, 8) === 'data') {
             const payload = b.subarray(16);
             if (name === 'trkn' && payload.length >= 4) out.track = payload.readUInt16BE(2);
+            else if (name === 'disk') out.disc = payload.length >= 4 ? payload.readUInt16BE(2) : 0;
+            else if (name === 'cpil') out.comp = payload[0] === 1;
             else {
               const txt = payload.toString('utf8').replace(/\u0000+$/g, '').trim();
               if (name === '\xa9nam') out.title = txt;
               else if (name === '\xa9ART') out.artist = txt;
               else if (name === '\xa9alb') out.album = txt;
+              else if (name === 'aART') out.albumArtist = txt;
               else if (name === '\xa9day') out.year = parseInt(txt, 10) || 0;
               else if (name === '\xa9lyr') out.lyrics = txt;
             }
@@ -348,12 +365,7 @@ function parseOgg(fd, size) {
         const eq = s.indexOf('=');
         if (eq > 0) {
           const k = s.slice(0, eq).toUpperCase(), v = s.slice(eq + 1).trim();
-          if (k === 'TITLE') out.title = v;
-          else if (k === 'ARTIST') out.artist = out.artist ? out.artist + ', ' + v : v;
-          else if (k === 'ALBUM') out.album = v;
-          else if (k === 'TRACKNUMBER') out.track = parseInt(v, 10) || 0;
-          else if (k === 'DATE' || k === 'YEAR') out.year = parseInt(v, 10) || 0;
-          else if (k === 'LYRICS' || k === 'UNSYNCEDLYRICS') out.lyrics = v;
+          vorbisTag(out, k, v);
         }
       }
     }
@@ -409,6 +421,7 @@ function readTags(filePath, wantCover = false) {
   const folderCover = !meta.hasCover ? findFolderCover(path.dirname(filePath)) : '';
   return {
     title, artist, album: meta.album || '', track: meta.track || 0, year: meta.year || 0,
+    albumArtist: meta.albumArtist || '', disc: meta.disc || 0, comp: !!meta.comp, v: TAGS_V,
     dur: meta.dur || 0, kbps: meta.kbps || 0, khz: meta.khz || 0,
     fmt: ext.slice(1).toUpperCase(), playable,
     hasCover: !!(meta.hasCover || folderCover),
@@ -421,4 +434,4 @@ function readTags(filePath, wantCover = false) {
   };
 }
 
-module.exports = { PLAYABLE_EXT, UNSUPPORTED_EXT, MIME_BY_EXT, readTags };
+module.exports = { PLAYABLE_EXT, UNSUPPORTED_EXT, MIME_BY_EXT, TAGS_V, readTags };

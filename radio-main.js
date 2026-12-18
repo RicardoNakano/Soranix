@@ -273,4 +273,4 @@ function register(ipcMain, app, { icyTitle = icyTitleFetch, onStream = () => {} 
   });
 }
 
-module.exports = { register, songOnAir };
+module.exports = { register, songOnAir, icyTitleFetch };
